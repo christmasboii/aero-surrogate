@@ -88,6 +88,10 @@ def main(argv=None):
 
     out_dir = Path(cfg.get("out_dir", "runs")) / f"{cfg['model']['name']}_{cfg['data'].get('task', 'syn')}_s{seed}"
     out_dir.mkdir(parents=True, exist_ok=True)
+
+    def save():
+        torch.save({"model": model.state_dict(), "norm": norm.state_dict(), "cfg": cfg}, out_dir / "model.pt")
+
     step, t0 = 0, time.time()
     for epoch in range(tcfg["epochs"]):
         model.train()
@@ -115,11 +119,12 @@ def main(argv=None):
                "elapsed_s": round(time.time() - t0, 1)}
         if (epoch + 1) % tcfg.get("eval_every", 10) == 0 or epoch == tcfg["epochs"] - 1:
             msg.update({f"test/{k}": v for k, v in evaluate(model, test_ds, norm, device).items()})
-        print(json.dumps(msg))
+            save()
+        print(json.dumps(msg), flush=True)
         if wandb_run:
             wandb_run.log(msg, step=epoch)
 
-    torch.save({"model": model.state_dict(), "norm": norm.state_dict(), "cfg": cfg}, out_dir / "model.pt")
+    save()
     final = evaluate(model, test_ds, norm, device)
     (out_dir / "scores.json").write_text(json.dumps(final, indent=2))
     print("saved", out_dir)

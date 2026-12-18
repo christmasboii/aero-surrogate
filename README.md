@@ -28,7 +28,7 @@ pip install -e ".[data,track,dev]"
 pytest -q
 
 # 3. Get AirfRANS (several GB, once)
-python -c "import airfrans as af; af.dataset.download(root='data', file_name='Dataset', unzip=True, OpenFOAM=False)"
+python scripts/download_airfrans.py --root data   # resumable; rerun if interrupted
 
 # 4. Train
 python -m aerosurrogate.train --config configs/mlp.yaml
@@ -38,7 +38,7 @@ python -m aerosurrogate.train --config configs/transolver.yaml --seed 0
 python -m aerosurrogate.evaluate --ckpt runs/transolver_full_s0/model.pt --root data/Dataset --task full
 ```
 
-Check the `airfrans.dataset.download` / `load` argument names against the [AirfRANS docs](https://airfrans.readthedocs.io) if they error; the library's API is the source of truth.
+The first training run converts the simulations to a float32 cache in `data/Dataset/npy_cache` (about 9 GB) and memory-maps it, because the official loader needs more than 16 GB of RAM for the `full` task.
 
 ## Layout
 

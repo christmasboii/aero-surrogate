@@ -2,7 +2,7 @@ import numpy as np
 import torch
 
 from aerosurrogate.data import Normalizer, SimDataset, make_synthetic
-from aerosurrogate.metrics import pressure_force_coeffs, spearman
+from aerosurrogate.metrics import coeffs_from_sample, pressure_force_coeffs, spearman
 from aerosurrogate.models import REGISTRY, build_model
 from aerosurrogate.train import main as train_main
 
@@ -42,6 +42,21 @@ def test_flat_plate_lift_sign():
     p = -np.sign(xy[:, 1])
     cl, _ = pressure_force_coeffs(xy, xy, p, np.array([1.0, 0.0]))
     assert cl > 0
+
+
+def test_sample_coeffs_use_dataset_normal_convention():
+    # Dataset normals point into the body; suction on top must still give positive lift.
+    s = make_synthetic(1, 600)[0]
+    surf = s[:, 11] > 0.5
+    cl, _ = coeffs_from_sample(s[:, :7], -np.sign(s[:, 1]), surf)
+    assert cl > 0
+
+
+def test_normalizer_matches_concatenated_stats():
+    sims = make_synthetic(3, 700) + make_synthetic(1, 400, seed=5)
+    norm, a = Normalizer.fit(sims), np.concatenate(sims).astype(np.float64)
+    np.testing.assert_allclose(norm.x_mean, a[:, :7].mean(0), rtol=1e-5, atol=1e-6)
+    np.testing.assert_allclose(norm.y_std, a[:, 7:11].std(0), rtol=1e-5, atol=1e-6)
 
 
 def test_spearman():

@@ -54,8 +54,11 @@ def pressure_force_coeffs(xy, normals, p, u_inf, chord: float = 1.0) -> tuple[fl
 
 
 def coeffs_from_sample(raw_x: np.ndarray, p: np.ndarray, surf: np.ndarray) -> tuple[float, float]:
-    """raw_x is the UN-normalised input array (N, 7); p the un-normalised pressure (N,)."""
-    return pressure_force_coeffs(raw_x[surf, 0:2], raw_x[surf, 5:7], p[surf], raw_x[0, 2:4])
+    """raw_x is the UN-normalised input array (N, 7); p the un-normalised pressure (N,).
+
+    AirfRANS normals point INTO the airfoil, hence the minus sign.
+    """
+    return pressure_force_coeffs(raw_x[surf, 0:2], -raw_x[surf, 5:7], p[surf], raw_x[0, 2:4])
 
 
 def relative_error(pred: float, true: float, eps: float = 1e-6) -> float:

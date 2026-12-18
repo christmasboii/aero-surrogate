@@ -4,15 +4,19 @@ AirfRANS per-simulation array layout (from `airfrans.dataset.load`), shape (N, 1
     0-1  node position x, y
     2-3  inlet velocity components (encode Reynolds number and angle of attack)
     4    signed distance to the airfoil
-    5-6  airfoil normals (zero away from the surface)
+    5-6  airfoil normals, pointing into the airfoil (zero away from the surface)
     7-10 targets: u, v, p, nut (turbulent viscosity)
     11   surface flag (1 on the airfoil wall)
-Check this on day 1 against the dataset notebook; if columns differ, edit IN_COLS / OUT_COLS.
+Checked against airfrans.dataset.load on real simulations.
 """
 from __future__ import annotations
 
+import json
 import math
+import os
+from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
+from pathlib import Path
 
 import numpy as np
 import torch
@@ -35,10 +39,13 @@ class Normalizer:
 
     @classmethod
     def fit(cls, sims: list[np.ndarray]) -> "Normalizer":
-        allx = np.concatenate([s[:, IN_COLS] for s in sims])
-        ally = np.concatenate([s[:, OUT_COLS] for s in sims])
+        # One simulation at a time: the full training set does not fit in 16 GB of RAM.
+        n = sum(len(s) for s in sims)
+        mean = sum(np.asarray(s[:, :SURF_COL], dtype=np.float64).sum(0) for s in sims) / n
+        var = sum(((np.asarray(s[:, :SURF_COL], dtype=np.float64) - mean) ** 2).sum(0) for s in sims) / n
+        std = np.sqrt(var) + 1e-8
         f = lambda a: torch.tensor(a, dtype=torch.float32)
-        return cls(f(allx.mean(0)), f(allx.std(0) + 1e-8), f(ally.mean(0)), f(ally.std(0) + 1e-8))
+        return cls(f(mean[IN_COLS]), f(std[IN_COLS]), f(mean[OUT_COLS]), f(std[OUT_COLS]))
 
     def x(self, x):
         return (x - self.x_mean.to(x.device)) / self.x_std.to(x.device)
@@ -99,12 +106,38 @@ def collate_single(batch):
     return batch[0]
 
 
-def load_airfrans(root: str, task: str = "full", train: bool = True):
-    """Thin wrapper over the official loader. `pip install airfrans` first."""
+def _cache_one(root: str, name: str, out: str) -> None:
+    """Convert one simulation to float32 .npy, with the columns `airfrans.dataset.load` returns."""
     import airfrans as af
 
-    sims, names = af.dataset.load(root=root, task=task, train=train)
-    return [np.asarray(s, dtype=np.float32) for s in sims], list(names)
+    s = af.Simulation(root=root, name=name)
+    arr = np.concatenate([s.position, s.input_velocity, s.sdf, s.normals, s.velocity, s.pressure,
+                          s.nu_t, s.surface.reshape(-1, 1)], axis=-1).astype(np.float32)
+    tmp = f"{out}.{os.getpid()}.tmp"
+    with open(tmp, "wb") as f:
+        np.save(f, arr)
+    os.replace(tmp, out)
+
+
+def load_airfrans(root: str, task: str = "full", train: bool = True, workers: int = 4):
+    """Same data and split as `airfrans.dataset.load`, memory-mapped from a float32 cache.
+
+    The official loader returns every simulation at once in float64 (about 14 GB for the `full`
+    training split). The cache in `<root>/npy_cache` is built on first use.
+    """
+    key = ("full" if task == "scarce" and not train else task) + ("_train" if train else "_test")
+    names = json.loads((Path(root) / "manifest.json").read_text())[key]
+    cache = Path(root) / "npy_cache"
+    cache.mkdir(exist_ok=True)
+    paths = [cache / f"{n}.npy" for n in names]
+    todo = [(n, p) for n, p in zip(names, paths) if not p.exists()]
+    if todo:
+        print(f"caching {len(todo)} simulations ({key}) in {cache}", flush=True)
+        with ProcessPoolExecutor(min(workers, len(todo))) as ex:
+            jobs = [ex.submit(_cache_one, str(root), n, str(p)) for n, p in todo]
+            for job in jobs:
+                job.result()
+    return [np.load(p, mmap_mode="r") for p in paths], names
 
 
 def make_synthetic(n_sims: int = 8, n_nodes: int = 2000, seed: int = 0):
@@ -136,7 +169,7 @@ def make_synthetic(n_sims: int = 8, n_nodes: int = 2000, seed: int = 0):
         p = 0.5 * (U**2 - (u**2 + v**2))
         nut = 1e-4 * np.exp(-(rr - R)) * U
         normals = np.zeros_like(xy)
-        normals[:n_surf] = surf_xy / R
+        normals[:n_surf] = -surf_xy / R  # inward, as in AirfRANS
         surf = np.zeros(n_nodes)
         surf[:n_surf] = 1
         arr = np.column_stack([
