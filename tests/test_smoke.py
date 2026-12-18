@@ -68,3 +68,31 @@ def test_training_smoke(tmp_path):
     cfg.write_text(open("configs/smoke.yaml").read().replace("out_dir: runs", f"out_dir: {tmp_path}"))
     scores = train_main(["--config", str(cfg)])
     assert np.isfinite(scores["mse_vol_p"])
+
+
+def test_resume_continues_from_last_checkpoint(tmp_path, monkeypatch):
+    import aerosurrogate.train as T
+
+    text = open("configs/smoke.yaml").read().replace("out_dir: runs", f"out_dir: {tmp_path}")
+    cfg = tmp_path / "c.yaml"
+    cfg.write_text(text.replace("eval_every: 3", "eval_every: 1"))
+    real, calls = T.evaluate, []
+
+    def dies_in_third_epoch(*a):
+        calls.append(1)
+        if len(calls) == 3:
+            raise KeyboardInterrupt
+        return real(*a)
+
+    monkeypatch.setattr(T, "evaluate", dies_in_third_epoch)
+    try:
+        train_main(["--config", str(cfg)])
+    except KeyboardInterrupt:
+        pass
+    last = next(tmp_path.glob("*/last.pt"))
+    before = torch.load(last, weights_only=False)
+    assert before["epoch"] == 1
+    monkeypatch.setattr(T, "evaluate", real)
+    train_main(["--config", str(cfg), "--resume"])
+    after = torch.load(last, weights_only=False)
+    assert after["epoch"] == 2 and after["step"] == before["step"] + 8  # exactly one more epoch

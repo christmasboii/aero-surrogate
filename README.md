@@ -6,15 +6,17 @@ Given an airfoil shape, Reynolds number and angle of attack, AeroSurrogate predi
 
 > Status: week 0 scaffold. Results table below fills in as runs finish.
 
-## Results (AirfRANS `full` task, 3 seeds)
+## Results (AirfRANS `full` task)
 
 | Model | Params | Vol. MSE p | Surf. MSE p | CL rel. err (median) | CL Spearman | Inference |
 | --- | --- | --- | --- | --- | --- | --- |
-| MLP | | | | | | |
+| MLP (1 seed, 200 epochs) | 0.27M | 0.185 | 0.433 | 6.1% | 0.997 | 46 ms |
 | PointNet | | | | | | |
 | GraphSAGE (kNN) | | | | | | |
 | Transolver | | | | | | |
 | OpenFOAM (reference) | – | 0 | 0 | 0 | 1 | minutes |
+
+MSEs are on normalised fields. CL is the pressure part only. Inference is the median per airfoil on the full mesh, on an RTX 4060 Laptop GPU.
 
 ## Quickstart (Windows, RTX 4060 8 GB)
 

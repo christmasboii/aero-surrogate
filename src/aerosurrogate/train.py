@@ -2,6 +2,7 @@
 
     python -m aerosurrogate.train --config configs/transolver.yaml
     python -m aerosurrogate.train --config configs/smoke.yaml      # synthetic data, CPU, seconds
+    python -m aerosurrogate.train --config configs/transolver.yaml --resume   # after an interruption
 
 Loss = volume MSE + surface_weight * surface MSE (+ optional continuity penalty), all on
 normalised targets. Batch size is 1 airfoil; use grad_accum for an effective bigger batch.
@@ -10,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import random
 import time
 from pathlib import Path
@@ -54,6 +56,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--config", required=True)
     ap.add_argument("--seed", type=int, default=None)
+    ap.add_argument("--resume", action="store_true", help="continue from last.pt in the run folder, if any")
     args = ap.parse_args(argv)
     cfg = yaml.safe_load(Path(args.config).read_text())
     seed = args.seed if args.seed is not None else cfg.get("seed", 0)
@@ -89,11 +92,28 @@ def main(argv=None):
     out_dir = Path(cfg.get("out_dir", "runs")) / f"{cfg['model']['name']}_{cfg['data'].get('task', 'syn')}_s{seed}"
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    def save():
-        torch.save({"model": model.state_dict(), "norm": norm.state_dict(), "cfg": cfg}, out_dir / "model.pt")
+    def save(obj, name):
+        torch.save(obj, out_dir / f"{name}.tmp")
+        os.replace(out_dir / f"{name}.tmp", out_dir / name)  # a crash mid-write keeps the old file
 
-    step, t0 = 0, time.time()
-    for epoch in range(tcfg["epochs"]):
+    def save_all(epoch):
+        save({"model": model.state_dict(), "norm": norm.state_dict(), "cfg": cfg}, "model.pt")
+        save({"model": model.state_dict(), "opt": opt.state_dict(), "sched": sched.state_dict(),
+              "scaler": scaler.state_dict(), "step": step, "epoch": epoch, "train_cfg": tcfg}, "last.pt")
+
+    step, start, t0 = 0, 0, time.time()
+    if args.resume and (out_dir / "last.pt").exists():
+        ck = torch.load(out_dir / "last.pt", map_location=device, weights_only=False)
+        if ck["train_cfg"] != tcfg:
+            raise SystemExit("the train config changed since last.pt was saved; cannot resume its LR schedule")
+        model.load_state_dict(ck["model"])
+        opt.load_state_dict(ck["opt"])
+        sched.load_state_dict(ck["sched"])
+        scaler.load_state_dict(ck["scaler"])
+        step, start = ck["step"], ck["epoch"] + 1
+        set_seed(seed + start)  # fresh shuffles and subsamples, not a repeat of the first epochs
+        print(f"resumed at epoch {start}", flush=True)
+    for epoch in range(start, tcfg["epochs"]):
         model.train()
         running = 0.0
         for i, b in enumerate(loader):
@@ -119,12 +139,11 @@ def main(argv=None):
                "elapsed_s": round(time.time() - t0, 1)}
         if (epoch + 1) % tcfg.get("eval_every", 10) == 0 or epoch == tcfg["epochs"] - 1:
             msg.update({f"test/{k}": v for k, v in evaluate(model, test_ds, norm, device).items()})
-            save()
+            save_all(epoch)
         print(json.dumps(msg), flush=True)
         if wandb_run:
             wandb_run.log(msg, step=epoch)
 
-    save()
     final = evaluate(model, test_ds, norm, device)
     (out_dir / "scores.json").write_text(json.dumps(final, indent=2))
     print("saved", out_dir)
