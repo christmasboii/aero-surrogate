@@ -1,0 +1,147 @@
+"""Data loading for AirfRANS plus a tiny synthetic stand-in for smoke tests.
+
+AirfRANS per-simulation array layout (from `airfrans.dataset.load`), shape (N, 12):
+    0-1  node position x, y
+    2-3  inlet velocity components (encode Reynolds number and angle of attack)
+    4    signed distance to the airfoil
+    5-6  airfoil normals (zero away from the surface)
+    7-10 targets: u, v, p, nut (turbulent viscosity)
+    11   surface flag (1 on the airfoil wall)
+Check this on day 1 against the dataset notebook; if columns differ, edit IN_COLS / OUT_COLS.
+"""
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+
+import numpy as np
+import torch
+from torch.utils.data import Dataset
+
+IN_COLS = slice(0, 7)
+OUT_COLS = slice(7, 11)
+SURF_COL = 11
+FIELD_NAMES = ("u", "v", "p", "nut")
+
+
+@dataclass
+class Normalizer:
+    """Per-channel mean/std computed on the training set only."""
+
+    x_mean: torch.Tensor
+    x_std: torch.Tensor
+    y_mean: torch.Tensor
+    y_std: torch.Tensor
+
+    @classmethod
+    def fit(cls, sims: list[np.ndarray]) -> "Normalizer":
+        allx = np.concatenate([s[:, IN_COLS] for s in sims])
+        ally = np.concatenate([s[:, OUT_COLS] for s in sims])
+        f = lambda a: torch.tensor(a, dtype=torch.float32)
+        return cls(f(allx.mean(0)), f(allx.std(0) + 1e-8), f(ally.mean(0)), f(ally.std(0) + 1e-8))
+
+    def x(self, x):
+        return (x - self.x_mean.to(x.device)) / self.x_std.to(x.device)
+
+    def y(self, y):
+        return (y - self.y_mean.to(y.device)) / self.y_std.to(y.device)
+
+    def y_inv(self, y):
+        return y * self.y_std.to(y.device) + self.y_mean.to(y.device)
+
+    def state_dict(self):
+        return {k: getattr(self, k) for k in ("x_mean", "x_std", "y_mean", "y_std")}
+
+    @classmethod
+    def from_state_dict(cls, d):
+        return cls(**d)
+
+
+class SimDataset(Dataset):
+    """One item = one airfoil simulation, optionally subsampled to `n_points` nodes.
+
+    Surface nodes are always kept (lift and drag live there); the rest is sampled at random.
+    """
+
+    def __init__(self, sims: list[np.ndarray], norm: Normalizer, n_points: int | None = None,
+                 names: list[str] | None = None):
+        self.sims, self.norm, self.n_points = sims, norm, n_points
+        self.names = names or [f"sim_{i}" for i in range(len(sims))]
+
+    def __len__(self):
+        return len(self.sims)
+
+    def __getitem__(self, i):
+        s = self.sims[i]
+        surf = s[:, SURF_COL] > 0.5
+        if self.n_points is not None and len(s) > self.n_points:
+            surf_idx = np.flatnonzero(surf)
+            vol_idx = np.flatnonzero(~surf)
+            k = max(self.n_points - len(surf_idx), 0)
+            vol_pick = np.random.choice(vol_idx, size=min(k, len(vol_idx)), replace=False)
+            idx = np.concatenate([surf_idx, vol_pick])
+            s, surf = s[idx], surf[idx]
+        x = torch.tensor(s[:, IN_COLS], dtype=torch.float32)
+        y = torch.tensor(s[:, OUT_COLS], dtype=torch.float32)
+        return {
+            "x": self.norm.x(x),
+            "y": self.norm.y(y),
+            "pos": x[:, :2],
+            "raw_x": x,
+            "surf": torch.tensor(surf),
+            "name": self.names[i],
+        }
+
+
+def collate_single(batch):
+    """Meshes have different sizes, so train with batch size 1 (standard for AirfRANS)."""
+    assert len(batch) == 1, "use batch_size=1; accumulate gradients if you want bigger batches"
+    return batch[0]
+
+
+def load_airfrans(root: str, task: str = "full", train: bool = True):
+    """Thin wrapper over the official loader. `pip install airfrans` first."""
+    import airfrans as af
+
+    sims, names = af.dataset.load(root=root, task=task, train=train)
+    return [np.asarray(s, dtype=np.float32) for s in sims], list(names)
+
+
+def make_synthetic(n_sims: int = 8, n_nodes: int = 2000, seed: int = 0):
+    """Fake airfoil-like samples with the same column layout, for tests and CI only.
+
+    A circle stands in for the airfoil; the "flow" is potential flow around a cylinder,
+    so the targets are smooth and learnable. Not physics you should report.
+    """
+    rng = np.random.default_rng(seed)
+    sims = []
+    for _ in range(n_sims):
+        U = rng.uniform(20, 80)
+        aoa = math.radians(rng.uniform(-5, 15))
+        R = 0.5
+        n_surf = 200
+        th = np.linspace(0, 2 * np.pi, n_surf, endpoint=False)
+        surf_xy = np.stack([R * np.cos(th), R * np.sin(th)], 1)
+        r = R + rng.exponential(0.8, n_nodes - n_surf)
+        t = rng.uniform(0, 2 * np.pi, n_nodes - n_surf)
+        vol_xy = np.stack([r * np.cos(t), r * np.sin(t)], 1)
+        xy = np.concatenate([surf_xy, vol_xy])
+        rr = np.linalg.norm(xy, axis=1)
+        tt = np.arctan2(xy[:, 1], xy[:, 0]) - aoa
+        ur = U * (1 - R**2 / rr**2) * np.cos(tt)
+        ut = -U * (1 + R**2 / rr**2) * np.sin(tt)
+        ang = tt + aoa
+        u = ur * np.cos(ang) - ut * np.sin(ang)
+        v = ur * np.sin(ang) + ut * np.cos(ang)
+        p = 0.5 * (U**2 - (u**2 + v**2))
+        nut = 1e-4 * np.exp(-(rr - R)) * U
+        normals = np.zeros_like(xy)
+        normals[:n_surf] = surf_xy / R
+        surf = np.zeros(n_nodes)
+        surf[:n_surf] = 1
+        arr = np.column_stack([
+            xy, np.full(n_nodes, U * math.cos(aoa)), np.full(n_nodes, U * math.sin(aoa)),
+            rr - R, normals, u, v, p, nut, surf,
+        ]).astype(np.float32)
+        sims.append(arr)
+    return sims

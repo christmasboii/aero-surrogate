@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "aerosurrogate"
+version = "0.1.0"
+description = "Transformer and graph neural network surrogates for RANS airflow around airfoils"
+requires-python = ">=3.10"
+dependencies = ["torch>=2.2", "numpy", "pyyaml"]
+
+[project.optional-dependencies]
+data = ["airfrans"]
+track = ["wandb"]
+demo = ["gradio", "matplotlib"]
+dev = ["pytest"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]

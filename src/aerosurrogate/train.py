@@ -1,0 +1,130 @@
+"""Train a surrogate.
+
+    python -m aerosurrogate.train --config configs/transolver.yaml
+    python -m aerosurrogate.train --config configs/smoke.yaml      # synthetic data, CPU, seconds
+
+Loss = volume MSE + surface_weight * surface MSE (+ optional continuity penalty), all on
+normalised targets. Batch size is 1 airfoil; use grad_accum for an effective bigger batch.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import random
+import time
+from pathlib import Path
+
+import numpy as np
+import torch
+import yaml
+from torch.utils.data import DataLoader
+
+from .data import Normalizer, SimDataset, collate_single, load_airfrans, make_synthetic
+from .evaluate import evaluate
+from .models import build_model
+
+
+def set_seed(seed: int):
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
+
+
+def load_data(cfg):
+    d = cfg["data"]
+    if d["source"] == "synthetic":
+        train = make_synthetic(d.get("n_train", 16), d.get("n_nodes", 2000), seed=0)
+        test = make_synthetic(d.get("n_test", 4), d.get("n_nodes", 2000), seed=1)
+        return train, None, test, None
+    train, tr_names = load_airfrans(d["root"], d["task"], train=True)
+    test, te_names = load_airfrans(d["root"], d["task"], train=False)
+    return train, tr_names, test, te_names
+
+
+def continuity_penalty(model_out_raw, pos):
+    """Placeholder hook for the physics ablation (week 3).
+
+    Computing div(u) on scattered points needs neighbour-based finite differences or an
+    autograd-friendly coordinate input. Implement with knn_graph + least squares gradients.
+    """
+    raise NotImplementedError("week 3: implement the continuity loss ablation")
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--config", required=True)
+    ap.add_argument("--seed", type=int, default=None)
+    args = ap.parse_args(argv)
+    cfg = yaml.safe_load(Path(args.config).read_text())
+    seed = args.seed if args.seed is not None else cfg.get("seed", 0)
+    set_seed(seed)
+
+    device = torch.device("cuda" if torch.cuda.is_available() and cfg.get("device", "auto") != "cpu" else "cpu")
+    train_sims, tr_names, test_sims, te_names = load_data(cfg)
+    norm = Normalizer.fit(train_sims)
+    tcfg = cfg["train"]
+    train_ds = SimDataset(train_sims, norm, n_points=tcfg.get("n_points"), names=tr_names)
+    test_ds = SimDataset(test_sims, norm, n_points=None, names=te_names)
+    loader = DataLoader(train_ds, batch_size=1, shuffle=True, collate_fn=collate_single,
+                        num_workers=tcfg.get("num_workers", 0))
+
+    model = build_model(cfg["model"]["name"], **cfg["model"].get("kwargs", {})).to(device)
+    n_params = sum(p.numel() for p in model.parameters())
+    print(f"model={cfg['model']['name']} params={n_params/1e6:.2f}M device={device}")
+
+    opt = torch.optim.AdamW(model.parameters(), lr=tcfg["lr"], weight_decay=tcfg.get("weight_decay", 1e-4))
+    accum = tcfg.get("grad_accum", 1)
+    steps = tcfg["epochs"] * len(loader) // accum
+    sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=tcfg["lr"], total_steps=max(steps, 1))
+    use_amp = device.type == "cuda" and tcfg.get("amp", True)
+    amp_dtype = torch.bfloat16 if use_amp and torch.cuda.is_bf16_supported() else torch.float16
+    scaler = torch.amp.GradScaler("cuda", enabled=use_amp and amp_dtype == torch.float16)
+    sw = tcfg.get("surface_weight", 1.0)
+
+    wandb_run = None
+    if cfg.get("wandb", {}).get("enabled"):
+        import wandb
+        wandb_run = wandb.init(project=cfg["wandb"].get("project", "aero-surrogate"), config=cfg)
+
+    out_dir = Path(cfg.get("out_dir", "runs")) / f"{cfg['model']['name']}_{cfg['data'].get('task', 'syn')}_s{seed}"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    step, t0 = 0, time.time()
+    for epoch in range(tcfg["epochs"]):
+        model.train()
+        running = 0.0
+        for i, b in enumerate(loader):
+            b = {k: (v.to(device) if torch.is_tensor(v) else v) for k, v in b.items()}
+            with torch.autocast(device.type, dtype=amp_dtype, enabled=use_amp):
+                pred = model(b)
+            pred = pred.float()
+            err = (pred - b["y"]) ** 2
+            surf = b["surf"]
+            loss = err[~surf].mean() + (sw * err[surf].mean() if surf.any() else 0.0)
+            scaler.scale(loss / accum).backward()
+            if (i + 1) % accum == 0:
+                scaler.unscale_(opt)
+                torch.nn.utils.clip_grad_norm_(model.parameters(), tcfg.get("clip", 1.0))
+                scaler.step(opt)
+                scaler.update()
+                opt.zero_grad(set_to_none=True)
+                if step < steps:
+                    sched.step()
+                step += 1
+            running += loss.item()
+        msg = {"epoch": epoch, "train_loss": running / len(loader), "lr": opt.param_groups[0]["lr"],
+               "elapsed_s": round(time.time() - t0, 1)}
+        if (epoch + 1) % tcfg.get("eval_every", 10) == 0 or epoch == tcfg["epochs"] - 1:
+            msg.update({f"test/{k}": v for k, v in evaluate(model, test_ds, norm, device).items()})
+        print(json.dumps(msg))
+        if wandb_run:
+            wandb_run.log(msg, step=epoch)
+
+    torch.save({"model": model.state_dict(), "norm": norm.state_dict(), "cfg": cfg}, out_dir / "model.pt")
+    final = evaluate(model, test_ds, norm, device)
+    (out_dir / "scores.json").write_text(json.dumps(final, indent=2))
+    print("saved", out_dir)
+    return final
+
+
+if __name__ == "__main__":
+    main()

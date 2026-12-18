@@ -1,0 +1,6 @@
+seed: 0
+out_dir: runs
+data: {source: airfrans, root: data/Dataset, task: full}
+model: {name: graphsage, kwargs: {dim: 128, depth: 6, k: 8}}
+train: {epochs: 200, lr: 1.0e-3, n_points: 32000, surface_weight: 1.0, eval_every: 20}
+wandb: {enabled: false, project: aero-surrogate}

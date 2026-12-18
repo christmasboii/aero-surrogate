@@ -1,0 +1,7 @@
+# Synthetic data, CPU, runs in seconds. Used by tests and to check your install.
+seed: 0
+device: cpu
+out_dir: runs
+data: {source: synthetic, n_train: 8, n_test: 4, n_nodes: 1500}
+model: {name: transolver, kwargs: {dim: 64, depth: 2, heads: 4, slices: 16}}
+train: {epochs: 3, lr: 1.0e-3, n_points: 800, surface_weight: 1.0, eval_every: 3}
