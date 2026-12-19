@@ -3,6 +3,7 @@ import pytest
 import torch
 
 from aerosurrogate.data import Normalizer, SimDataset, force_weights, make_synthetic
+from aerosurrogate.evaluate import predict
 from aerosurrogate.metrics import coeffs_from_sample, coeffs_from_weights, pressure_force_coeffs, spearman
 from aerosurrogate.models import REGISTRY, build_model
 from aerosurrogate.train import main as train_main
@@ -87,6 +88,20 @@ def test_normalizer_matches_concatenated_stats():
     norm, a = Normalizer.fit(sims), np.concatenate(sims).astype(np.float64)
     np.testing.assert_allclose(norm.x_mean, a[:, :7].mean(0), rtol=1e-5, atol=1e-6)
     np.testing.assert_allclose(norm.y_std, a[:, 7:11].std(0), rtol=1e-5, atol=1e-6)
+
+
+def test_predict_covers_every_node_at_training_density():
+    sims = make_synthetic(1, 1500)
+    b = SimDataset(sims, Normalizer.fit(sims))[0]
+    sizes = []
+
+    def model(d):  # returns its input, so every node must get its own row back
+        sizes.append((len(d["x"]), int(d["surf"].sum())))
+        return d["x"][:, :4]
+
+    out = predict(model, b, n_points=500)
+    assert torch.allclose(out, b["x"][:, :4])
+    assert len(sizes) == 5 and all(s == (500, 200) for s in sizes)
 
 
 def test_spearman():

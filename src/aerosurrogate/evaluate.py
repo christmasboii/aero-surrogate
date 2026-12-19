@@ -18,7 +18,38 @@ from .metrics import coeffs_from_sample, coeffs_from_weights, field_errors, rela
 
 
 @torch.no_grad()
-def evaluate(model, ds: SimDataset, norm: Normalizer, device) -> dict[str, float]:
+def predict(model, b: dict, n_points: int | None = None) -> torch.Tensor:
+    """Predict every node, showing the model the point density it was trained on.
+
+    Transolver, PointNet and GraphSAGE mix information across points, so a model trained on
+    `n_points` nodes that always include the whole surface is biased on the full mesh, where the
+    surface share is about 5 times smaller. The volume nodes are therefore split at random into
+    groups, each run together with all surface nodes; surface predictions are averaged.
+    """
+    x, surf = b["x"], b["surf"]
+    if n_points is None or len(x) <= n_points or getattr(model, "pointwise", False):
+        return model(b).float()
+    s_idx, v_idx = surf.nonzero().ravel(), (~surf).nonzero().ravel()
+    size = n_points - len(s_idx)
+    gen = torch.Generator().manual_seed(0)
+    v_idx = v_idx[torch.randperm(len(v_idx), generator=gen).to(v_idx.device)]
+    groups = -(-len(v_idx) // size)
+    out, s_sum = None, 0.0
+    for g in range(groups):
+        v = v_idx[g * size:(g + 1) * size]
+        fill = v_idx[:size - len(v)]  # top up the last group; these nodes are already predicted
+        idx = torch.cat([s_idx, v, fill])
+        p = model({"x": x[idx], "pos": b["pos"][idx], "surf": surf[idx]}).float()
+        if out is None:
+            out = p.new_empty(len(x), p.shape[1])
+        out[v] = p[len(s_idx):len(s_idx) + len(v)]
+        s_sum = s_sum + p[:len(s_idx)]
+    out[s_idx] = s_sum / groups
+    return out
+
+
+@torch.no_grad()
+def evaluate(model, ds: SimDataset, norm: Normalizer, device, n_points: int | None = None) -> dict[str, float]:
     model.eval()
     agg: dict[str, list[float]] = {}
     cl_t, cl_p, cd_t, cd_p, times = [], [], [], [], []
@@ -27,7 +58,7 @@ def evaluate(model, ds: SimDataset, norm: Normalizer, device) -> dict[str, float
         if device.type == "cuda":
             torch.cuda.synchronize()
         t = time.perf_counter()
-        pred_n = model(b).float()
+        pred_n = predict(model, b, n_points)
         if device.type == "cuda":
             torch.cuda.synchronize()
         times.append(time.perf_counter() - t)
@@ -59,7 +90,8 @@ def evaluate(model, ds: SimDataset, norm: Normalizer, device) -> dict[str, float
 
 
 @torch.no_grad()
-def official_coefficients(model, ds: SimDataset, norm: Normalizer, device, root: str) -> dict[str, float]:
+def official_coefficients(model, ds: SimDataset, norm: Normalizer, device, root: str,
+                          n_points: int | None = None) -> dict[str, float]:
     """Total CL/CD from `airfrans.Simulation.force_coefficient`, predicted fields vs reference fields.
 
     Velocity is set to zero on the wall (no slip) before the wall shear is computed.
@@ -70,7 +102,7 @@ def official_coefficients(model, ds: SimDataset, norm: Normalizer, device, root:
     ref, pred = [], []
     for i in range(len(ds)):
         b = {k: (v.to(device) if torch.is_tensor(v) else v) for k, v in ds[i].items()}
-        y = norm.y_inv(model(b).float()).cpu().numpy().astype(np.float64)
+        y = norm.y_inv(predict(model, b, n_points)).cpu().numpy().astype(np.float64)
         s = af.Simulation(root=root, name=ds.names[i])
         y[s.surface, :2] = 0.0
         (cd, _, _), (cl, _, _) = s.force_coefficient()
@@ -96,6 +128,7 @@ def main(argv=None):
     ap.add_argument("--root", required=True)
     ap.add_argument("--task", default="full")
     ap.add_argument("--official", action="store_true", help="also compute total CL/CD with airfrans")
+    ap.add_argument("--full-mesh", action="store_true", help="one pass over the whole mesh, for comparison")
     ap.add_argument("--out", help="write the scores to this JSON file")
     args = ap.parse_args(argv)
     ck = torch.load(args.ckpt, map_location="cpu", weights_only=False)
@@ -107,9 +140,10 @@ def main(argv=None):
     norm = Normalizer.from_state_dict(ck["norm"])
     sims, names = load_airfrans(args.root, args.task, train=False)
     ds = SimDataset(sims, norm, names=names, weights=load_force_weights(args.root, names))
-    scores = evaluate(model, ds, norm, device)
+    n_points = None if args.full_mesh else cfg["train"].get("n_points")
+    scores = evaluate(model, ds, norm, device, n_points)
     if args.official:
-        scores.update(official_coefficients(model, ds, norm, device, args.root))
+        scores.update(official_coefficients(model, ds, norm, device, args.root, n_points))
     print(json.dumps(scores, indent=2))
     if args.out:
         with open(args.out, "w") as f:

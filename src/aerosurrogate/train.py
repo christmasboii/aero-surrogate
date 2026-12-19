@@ -140,12 +140,12 @@ def main(argv=None):
                "elapsed_s": round(time.time() - t0, 1)}
         save_all(epoch)  # every epoch, and before the slow evaluation
         if (epoch + 1) % tcfg.get("eval_every", 10) == 0 or epoch == tcfg["epochs"] - 1:
-            msg.update({f"test/{k}": v for k, v in evaluate(model, test_ds, norm, device).items()})
+            msg.update({f"test/{k}": v for k, v in evaluate(model, test_ds, norm, device, tcfg.get("n_points")).items()})
         print(json.dumps(msg), flush=True)
         if wandb_run:
             wandb_run.log(msg, step=epoch)
 
-    final = evaluate(model, test_ds, norm, device)
+    final = evaluate(model, test_ds, norm, device, tcfg.get("n_points"))
     (out_dir / "scores.json").write_text(json.dumps(final, indent=2))
     print("saved", out_dir)
     return final

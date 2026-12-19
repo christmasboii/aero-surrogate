@@ -22,6 +22,8 @@ def mlp(sizes, act=nn.GELU, last_act=False):
 class NodeMLP(nn.Module):
     """Every node predicted independently. If fancy models can't beat this, something is wrong."""
 
+    pointwise = True  # predictions do not depend on which other points are in the batch
+
     def __init__(self, in_dim=7, out_dim=4, dim=256, depth=5, **_):
         super().__init__()
         self.net = mlp([in_dim] + [dim] * depth + [out_dim])
