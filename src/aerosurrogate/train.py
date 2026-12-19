@@ -137,9 +137,9 @@ def main(argv=None):
             running += loss.item()
         msg = {"epoch": epoch, "train_loss": running / len(loader), "lr": opt.param_groups[0]["lr"],
                "elapsed_s": round(time.time() - t0, 1)}
+        save_all(epoch)  # every epoch, and before the slow evaluation
         if (epoch + 1) % tcfg.get("eval_every", 10) == 0 or epoch == tcfg["epochs"] - 1:
             msg.update({f"test/{k}": v for k, v in evaluate(model, test_ds, norm, device).items()})
-            save_all(epoch)
         print(json.dumps(msg), flush=True)
         if wandb_run:
             wandb_run.log(msg, step=epoch)

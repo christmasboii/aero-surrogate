@@ -78,13 +78,13 @@ def test_resume_continues_from_last_checkpoint(tmp_path, monkeypatch):
     cfg.write_text(text.replace("eval_every: 3", "eval_every: 1"))
     real, calls = T.evaluate, []
 
-    def dies_in_third_epoch(*a):
+    def dies_in_second_epoch(*a):
         calls.append(1)
-        if len(calls) == 3:
+        if len(calls) == 2:
             raise KeyboardInterrupt
         return real(*a)
 
-    monkeypatch.setattr(T, "evaluate", dies_in_third_epoch)
+    monkeypatch.setattr(T, "evaluate", dies_in_second_epoch)
     try:
         train_main(["--config", str(cfg)])
     except KeyboardInterrupt:
