@@ -58,6 +58,17 @@ Do not trust the resulting shapes yet. The optimiser goes to the edge of the all
 
 Errors are medians from the official airfrans routine. In the base model the skin-friction error comes from the first 10 micrometres above the wall, which the globally scaled distance input cannot resolve. The lift/drag loss improves the totals but ruins the pressure field (surface MSE about 95 times worse), so it is not used.
 
+### Pressure drag fine-tuning (8 extra epochs on the short near-wall model, same 40 held-out airfoils, 1 seed)
+
+| Extra loss | Total lift err. | Pressure drag err. | Total drag err. | Surf. MSE p |
+| --- | --- | --- | --- | --- |
+| none (control) | 10.5% | 244% | 70% | 0.0079 |
+| total lift and drag, weight 0.003 | 3.4% | 76% | 20% | 0.0162 |
+| total lift and drag, weight 0.03 | 3.0% | 57% | 24% | 0.0473 |
+| per-point, weighted by drag contribution | 3.3% | 87% | 33% | 0.0059 |
+
+Started late and bounded, the lift/drag loss no longer ruins the field, but surface pressure still pays for it. The per-point loss cannot cancel errors, and it improves drag and surface pressure together. Not yet applied to the full model.
+
 ## Quickstart (Windows, RTX 4060 8 GB)
 
 ```bash
