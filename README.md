@@ -24,6 +24,17 @@ MSEs are on normalised fields. CL is the pressure part only. Inference is the me
 
 **Inference density matters.** The Transolver trains on 32k points that always include the whole surface. One pass over the full mesh has a surface share about 5 times smaller, which biases it: median CL error 7.1%. `evaluate.predict` runs the mesh in groups at the training density instead, giving 1.0%. Compare with `evaluate.py --full-mesh`.
 
+### Drag ablation (Transolver, 240 training airfoils, 20 epochs, scored on 40 held-out training airfoils)
+
+| Variant | Skin-friction drag err. | Pressure drag err. | Total drag err. | Surf. MSE p |
+| --- | --- | --- | --- | --- |
+| base | 3,248% | 230% | 1,951% | 0.021 |
+| near-wall features, no-slip velocity | 12% | 293% | 112% | 0.012 |
+| + scaled by inlet speed | 9% | 313% | 103% | 0.011 |
+| + lift/drag loss from the start | 18% | 112% | 41% | 1.03 |
+
+Errors are medians from the official airfrans routine. In the base model the skin-friction error comes from the first 10 micrometres above the wall, which the globally scaled distance input cannot resolve. The lift/drag loss improves the totals but ruins the pressure field (surface MSE about 95 times worse), so it is not used.
+
 ## Quickstart (Windows, RTX 4060 8 GB)
 
 ```bash
