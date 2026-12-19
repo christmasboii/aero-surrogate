@@ -14,7 +14,8 @@ Given an airfoil shape, Reynolds number and angle of attack, AeroSurrogate predi
 | PointNet | | | | | | |
 | GraphSAGE (kNN) | | | | | | |
 | Transolver (1 seed, 140 epochs) | 3.93M | 0.0016 | 0.0034 | 1.0% | 0.9995 | 508 ms |
-| **Transolver + near-wall** (1 seed, 140 epochs) | 3.93M | 0.0009 | 0.0019 | 0.8% | 0.9997 | 495 ms |
+| Transolver + near-wall (1 seed, 140 epochs) | 3.93M | 0.0009 | 0.0019 | 0.8% | 0.9997 | 495 ms |
+| **+ drag fine-tuning** (1 seed, 8 more epochs) | 3.93M | 0.0008 | 0.0018 | 0.8% | 0.9998 | 498 ms |
 | OpenFOAM (reference) | – | 0 | 0 | 0 | 1 | 23 min (authors, 16 processes) |
 
 MSEs are on normalised fields. CL is the pressure part only. Inference is the median per airfoil on the full mesh, on an RTX 4060 Laptop GPU.
@@ -27,9 +28,12 @@ MSEs are on normalised fields. CL is the pressure part only. Inference is the me
 | --- | --- | --- | --- | --- | --- |
 | MLP | 5.5% | 1,804% | 2,689% | 154% | 0.09 |
 | Transolver | 1.2% | 1,255% | 1,950% | 40% | 0.14 |
-| **Transolver + near-wall** | 0.9% | 11.5% | 0.9% | 33% | 0.76 |
+| Transolver + near-wall | 0.9% | 11.5% | 0.9% | 33% | 0.76 |
+| **+ drag fine-tuning** | 0.8% | 7.7% | 0.8% | 23% | 0.87 |
 
 The near-wall model (`models/near_wall.py`) gives the network distance features down to 10 micrometres, makes velocity zero on the wall by construction, and trains on the wall slope. Pressure drag is the remaining weak spot: it is a small remainder of large cancelling pressures (median coefficient 0.003).
+
+The best model adds 8 epochs with surface pressure errors weighted by their drag contribution (`configs/transolver_nearwall_drag.yaml`). There is no full-size control run with 8 plain extra epochs, so part of the gain may come from the extra training itself.
 
 **Inference density matters.** The Transolver trains on 32k points that always include the whole surface. One pass over the full mesh has a surface share about 5 times smaller, which biases it: median CL error 7.1%. `evaluate.predict` runs the mesh in groups at the training density instead, giving 1.0%. Compare with `evaluate.py --full-mesh`.
 
@@ -39,7 +43,7 @@ The near-wall model (`models/near_wall.py`) gives the network distance features 
 
 ![Surface pressure on the typical, best and worst test airfoil by lift error](docs/figures/cp_surface.png)
 
-Cases are picked by relative lift error, so the worst one is an airfoil with almost no lift (-0.020, predicted -0.039). Field maps for the [best](docs/figures/fields_best.png) and [worst](docs/figures/fields_worst.png) case; regenerate with `python scripts/make_figures.py`.
+Cases are picked by relative lift error, so the worst one is an airfoil with almost no lift (-0.020, predicted -0.039). Field maps for the [best](docs/figures/fields_best.png) and [worst](docs/figures/fields_worst.png) case; regenerate with `python scripts/make_figures.py`. The figures show the near-wall model before drag fine-tuning.
 
 ### Airfoil design prototype (not validated)
 
@@ -67,7 +71,7 @@ Errors are medians from the official airfrans routine. In the base model the ski
 | total lift and drag, weight 0.03 | 3.0% | 57% | 24% | 0.0473 |
 | per-point, weighted by drag contribution | 3.3% | 87% | 33% | 0.0059 |
 
-Started late and bounded, the lift/drag loss no longer ruins the field, but surface pressure still pays for it. The per-point loss cannot cancel errors, and it improves drag and surface pressure together. Not yet applied to the full model.
+Started late and bounded, the lift/drag loss no longer ruins the field, but surface pressure still pays for it. The per-point loss cannot cancel errors, and it improves drag and surface pressure together. Applied to the full model, it gives the best results above.
 
 ## Quickstart (Windows, RTX 4060 8 GB)
 

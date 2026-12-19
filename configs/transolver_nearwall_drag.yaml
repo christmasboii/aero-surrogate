@@ -1,0 +1,12 @@
+# Fine-tune the full near-wall Transolver for 8 epochs with surface pressure errors weighted by
+# their drag contribution (the per-point loss that did best overall in configs/ablation/finetune_*).
+seed: 0
+run_name: transolver_nearwall_drag_full
+out_dir: runs
+init_from: runs/transolver_nearwall_full_s0/model.pt
+data: {source: airfrans, root: data/Dataset, task: full}
+model:
+  name: transolver
+  kwargs: {dim: 256, depth: 8, heads: 8, slices: 32, mlp_ratio: 2, near_wall: {delta: 1.0e-4, dynamic: true}}
+train: {epochs: 8, lr: 2.0e-4, weight_decay: 1.0e-5, n_points: 32000, surface_weight: 1.0, point_drag_weight: 1.0,
+        eval_every: 8, grad_accum: 1, amp: true, clip: 1.0, official: true}
