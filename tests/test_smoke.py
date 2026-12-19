@@ -21,6 +21,33 @@ def test_every_model_forward_and_backward():
         out.pow(2).mean().backward()
 
 
+@pytest.mark.parametrize("dynamic", [False, True])
+def test_near_wall_wrapper(dynamic):
+    sims = make_synthetic(2, 600)
+    norm = Normalizer.fit(sims)
+    b = SimDataset(sims, norm)[0]
+    for name in REGISTRY:
+        kw = {"dim": 32, "depth": 2} | ({"heads": 4, "slices": 8} if name == "transolver" else {})
+        m = build_model(name, near_wall={"dynamic": dynamic}, **kw)
+        m.set_stats(norm)
+        out = m(b)
+        vel = norm.y_inv(out)[b["surf"], :2]
+        assert vel.abs().max() < 1e-3, name  # no slip by construction
+        (((out - b["y"]) * m.error_weight(b)) ** 2).mean().backward()
+        assert all(torch.isfinite(p.grad).all() for p in m.parameters() if p.grad is not None), name
+
+
+def test_near_wall_weight_recovers_wall_slope():
+    # u = slope * d close to the wall: a 10% slope error must give the same loss at 1 and 10 micrometres.
+    m = build_model("mlp", near_wall={"dynamic": True}, dim=8, depth=1)
+    raw = torch.zeros(2, 7)
+    raw[:, 2], raw[:, 4] = 50.0, torch.tensor([1e-6, 1e-5])
+    err = torch.zeros(2, 4)
+    err[:, 0] = 0.1 * 1e5 * raw[:, 4]
+    e = (err * m.error_weight({"raw_x": raw}))[:, 0]
+    assert abs(e[0] / e[1] - 1) < 0.1 and e[0] > 0.03
+
+
 def test_subsampling_keeps_all_surface_nodes():
     sims = make_synthetic(1, 1000)
     ds = SimDataset(sims, Normalizer.fit(sims), n_points=300)

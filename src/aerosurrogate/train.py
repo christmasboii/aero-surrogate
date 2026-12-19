@@ -22,7 +22,7 @@ import yaml
 from torch.utils.data import DataLoader
 
 from .data import Normalizer, SimDataset, collate_single, load_airfrans, load_force_weights, make_synthetic
-from .evaluate import evaluate
+from .evaluate import evaluate, official_coefficients
 from .models import build_model
 
 
@@ -39,6 +39,9 @@ def load_data(cfg):
         test = make_synthetic(d.get("n_test", 4), d.get("n_nodes", 2000), seed=1)
         return train, None, test, None
     train, tr_names = load_airfrans(d["root"], d["task"], train=True)
+    if d.get("n_val"):  # ablations: score on held-out TRAINING airfoils, never on the test set
+        k, n = d["n_val"], d.get("n_train", len(train) - d["n_val"])
+        return train[k:k + n], tr_names[k:k + n], train[:k], tr_names[:k]
     test, te_names = load_airfrans(d["root"], d["task"], train=False)
     return train, tr_names, test, te_names
 
@@ -73,6 +76,8 @@ def main(argv=None):
                         num_workers=tcfg.get("num_workers", 0))
 
     model = build_model(cfg["model"]["name"], **cfg["model"].get("kwargs", {})).to(device)
+    if hasattr(model, "set_stats"):
+        model.set_stats(norm)
     n_params = sum(p.numel() for p in model.parameters())
     print(f"model={cfg['model']['name']} params={n_params/1e6:.2f}M device={device}")
 
@@ -90,7 +95,8 @@ def main(argv=None):
         import wandb
         wandb_run = wandb.init(project=cfg["wandb"].get("project", "aero-surrogate"), config=cfg)
 
-    out_dir = Path(cfg.get("out_dir", "runs")) / f"{cfg['model']['name']}_{cfg['data'].get('task', 'syn')}_s{seed}"
+    run = cfg.get("run_name") or f"{cfg['model']['name']}_{cfg['data'].get('task', 'syn')}"
+    out_dir = Path(cfg.get("out_dir", "runs")) / f"{run}_s{seed}"
     out_dir.mkdir(parents=True, exist_ok=True)
 
     def save(obj, name):
@@ -122,7 +128,10 @@ def main(argv=None):
             with torch.autocast(device.type, dtype=amp_dtype, enabled=use_amp):
                 pred = model(b)
             pred = pred.float()
-            err = (pred - b["y"]) ** 2
+            err = pred - b["y"]
+            if hasattr(model, "error_weight"):
+                err = err * model.error_weight(b)
+            err = err ** 2
             surf = b["surf"]
             loss = err[~surf].mean() + (sw * err[surf].mean() if surf.any() else 0.0)
             scaler.scale(loss / accum).backward()
@@ -146,6 +155,8 @@ def main(argv=None):
             wandb_run.log(msg, step=epoch)
 
     final = evaluate(model, test_ds, norm, device, tcfg.get("n_points"))
+    if tcfg.get("official"):
+        final.update(official_coefficients(model, test_ds, norm, device, cfg["data"]["root"], tcfg.get("n_points")))
     (out_dir / "scores.json").write_text(json.dumps(final, indent=2))
     print("saved", out_dir)
     return final

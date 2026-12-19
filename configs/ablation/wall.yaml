@@ -1,0 +1,10 @@
+# Short ablation: 240 training airfoils, 20 epochs, scored on 40 held-out TRAINING airfoils.
+seed: 0
+run_name: abl_wall
+out_dir: runs
+data: {source: airfrans, root: data/Dataset, task: full, n_train: 240, n_val: 40}
+model:
+  name: transolver
+  kwargs: {dim: 256, depth: 8, heads: 8, slices: 32, mlp_ratio: 2, near_wall: {delta: 1.0e-4, dynamic: false}}
+train: {epochs: 20, lr: 1.0e-3, weight_decay: 1.0e-5, n_points: 32000, surface_weight: 1.0,
+        eval_every: 10, grad_accum: 1, amp: true, clip: 1.0, official: true}

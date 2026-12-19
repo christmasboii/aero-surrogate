@@ -39,7 +39,7 @@ def predict(model, b: dict, n_points: int | None = None) -> torch.Tensor:
         v = v_idx[g * size:(g + 1) * size]
         fill = v_idx[:size - len(v)]  # top up the last group; these nodes are already predicted
         idx = torch.cat([s_idx, v, fill])
-        p = model({"x": x[idx], "pos": b["pos"][idx], "surf": surf[idx]}).float()
+        p = model({k: b[k][idx] for k in ("x", "pos", "surf", "raw_x") if k in b}).float()
         if out is None:
             out = p.new_empty(len(x), p.shape[1])
         out[v] = p[len(s_idx):len(s_idx) + len(v)]
@@ -105,14 +105,14 @@ def official_coefficients(model, ds: SimDataset, norm: Normalizer, device, root:
         y = norm.y_inv(predict(model, b, n_points)).cpu().numpy().astype(np.float64)
         s = af.Simulation(root=root, name=ds.names[i])
         y[s.surface, :2] = 0.0
-        (cd, _, _), (cl, _, _) = s.force_coefficient()
+        (cd, cdp, cdv), (cl, _, _) = s.force_coefficient()
         s.velocity, s.pressure = y[:, :2], y[:, 2:3]
-        (pcd, _, _), (pcl, _, _) = s.force_coefficient()
-        ref.append((float(cl), float(cd)))
-        pred.append((float(pcl), float(pcd)))
+        (pcd, pcdp, pcdv), (pcl, _, _) = s.force_coefficient()
+        ref.append([float(c) for c in (cl, cd, cdp, cdv)])
+        pred.append([float(c) for c in (pcl, pcd, pcdp, pcdv)])
     ref, pred = np.array(ref), np.array(pred)
     out = {}
-    for j, k in enumerate(("cl", "cd")):
+    for j, k in enumerate(("cl", "cd", "cdp", "cdv")):
         rel = np.abs(pred[:, j] - ref[:, j]) / np.abs(ref[:, j])
         out[f"official_{k}_rel_err_median"] = float(np.median(rel))
         out[f"official_{k}_rel_err_mean"] = float(rel.mean())
