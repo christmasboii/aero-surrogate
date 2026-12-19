@@ -91,7 +91,9 @@ class SimDataset(Dataset):
             s, surf = s[idx], surf[idx]
         x = torch.tensor(s[:, IN_COLS], dtype=torch.float32)
         y = torch.tensor(s[:, OUT_COLS], dtype=torch.float32)
-        return {
+        # Surface nodes keep their dataset order in both branches above, so weights line up with them.
+        extra = {} if self.weights is None else {"fw": torch.tensor(self.weights[i], dtype=torch.float32)}
+        return extra | {
             "x": self.norm.x(x),
             "y": self.norm.y(y),
             "pos": x[:, :2],
@@ -161,19 +163,26 @@ def force_weights(sim) -> np.ndarray:
     return w
 
 
-def load_force_weights(root: str, names: list[str]) -> list[np.ndarray]:
-    """Force weights per simulation, cached next to the fields."""
+def _cache_force_weights(root: str, name: str, out: str) -> None:
     import airfrans as af
 
+    tmp = f"{out}.{os.getpid()}.tmp"
+    with open(tmp, "wb") as f:
+        np.save(f, force_weights(af.Simulation(root=root, name=name)))
+    os.replace(tmp, out)
+
+
+def load_force_weights(root: str, names: list[str], workers: int = 4) -> list[np.ndarray]:
+    """Force weights per simulation, cached next to the fields."""
     folder = Path(root) / "npy_cache" / "force_weights"
     folder.mkdir(parents=True, exist_ok=True)
-    out = []
-    for n in names:
-        p = folder / f"{n}.npy"
-        if not p.exists():
-            np.save(p, force_weights(af.Simulation(root=root, name=n)))
-        out.append(np.load(p))
-    return out
+    todo = [n for n in names if not (folder / f"{n}.npy").exists()]
+    if todo:
+        print(f"caching force weights for {len(todo)} simulations", flush=True)
+        with ProcessPoolExecutor(min(workers, len(todo))) as ex:
+            for job in [ex.submit(_cache_force_weights, str(root), n, str(folder / f"{n}.npy")) for n in todo]:
+                job.result()
+    return [np.load(folder / f"{n}.npy") for n in names]
 
 
 def make_synthetic(n_sims: int = 8, n_nodes: int = 2000, seed: int = 0):

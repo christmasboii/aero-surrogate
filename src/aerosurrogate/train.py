@@ -46,6 +46,17 @@ def load_data(cfg):
     return train, tr_names, test, te_names
 
 
+def force_loss(pred, b, p_std):
+    """Squared error of pressure lift and drag, in units of 0.1 (CL) and 0.01 (CD)."""
+    u = b["raw_x"][0, 2:4]
+    U = u.norm()
+    dp = (pred - b["y"])[b["surf"], 2:3] * p_std
+    f = (b["fw"] * dp).sum(0) / (0.5 * U**2)
+    d = u / U
+    d_cl, d_cd = f[1] * d[0] - f[0] * d[1], f @ d
+    return (d_cl / 0.1) ** 2 + (d_cd / 0.01) ** 2
+
+
 def continuity_penalty(model_out_raw, pos):
     """Placeholder hook for the physics ablation (week 3).
 
@@ -69,7 +80,9 @@ def main(argv=None):
     train_sims, tr_names, test_sims, te_names = load_data(cfg)
     norm = Normalizer.fit(train_sims)
     tcfg = cfg["train"]
-    train_ds = SimDataset(train_sims, norm, n_points=tcfg.get("n_points"), names=tr_names)
+    fl = tcfg.get("force_weight", 0.0)
+    tr_w = load_force_weights(cfg["data"]["root"], tr_names) if fl else None
+    train_ds = SimDataset(train_sims, norm, n_points=tcfg.get("n_points"), names=tr_names, weights=tr_w)
     weights = load_force_weights(cfg["data"]["root"], te_names) if te_names else None
     test_ds = SimDataset(test_sims, norm, n_points=None, names=te_names, weights=weights)
     loader = DataLoader(train_ds, batch_size=1, shuffle=True, collate_fn=collate_single,
@@ -134,6 +147,8 @@ def main(argv=None):
             err = err ** 2
             surf = b["surf"]
             loss = err[~surf].mean() + (sw * err[surf].mean() if surf.any() else 0.0)
+            if fl:
+                loss = loss + fl * force_loss(pred, b, norm.y_std[2].item())
             scaler.scale(loss / accum).backward()
             if (i + 1) % accum == 0:
                 scaler.unscale_(opt)

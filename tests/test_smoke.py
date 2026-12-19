@@ -6,7 +6,7 @@ from aerosurrogate.data import Normalizer, SimDataset, force_weights, make_synth
 from aerosurrogate.evaluate import predict
 from aerosurrogate.metrics import coeffs_from_sample, coeffs_from_weights, pressure_force_coeffs, spearman
 from aerosurrogate.models import REGISTRY, build_model
-from aerosurrogate.train import main as train_main
+from aerosurrogate.train import force_loss, main as train_main
 
 
 def test_every_model_forward_and_backward():
@@ -108,6 +108,23 @@ def test_force_weights_on_thin_cambered_airfoil():
     assert abs(cl / 2 - area) < 0.05 * area
     bad, _ = pressure_force_coeffs(xy[perm], -inward[perm, :2], -xy[perm][:, 1], np.array([1.0, 0.0]))
     assert abs(bad / 2 - area) > 0.5 * area  # the old method fails here
+
+
+def test_force_loss_matches_coefficient_errors_after_subsampling():
+    sims = make_synthetic(1, 900)
+    s, norm = sims[0], Normalizer.fit(sims)
+    surf = s[:, 11] > 0.5
+    w = s[surf, 5:7] * (np.pi / surf.sum())  # normals point into the body
+    b = SimDataset(sims, norm, n_points=400, weights=[w])[0]
+    pred = b["y"].clone()
+    assert force_loss(pred, b, norm.y_std[2].item()) == 0
+    bump = 30.0 * b["pos"][b["surf"]].sum(1)
+    pred[b["surf"], 2] += bump / norm.y_std[2]
+    p = s[surf, 9]
+    a, c = coeffs_from_weights(w, p, s[0, 2:4])
+    a2, c2 = coeffs_from_weights(w, p + bump.numpy(), s[0, 2:4])
+    want = ((a2 - a) / 0.1) ** 2 + ((c2 - c) / 0.01) ** 2
+    assert abs(force_loss(pred, b, norm.y_std[2].item()).item() / want - 1) < 1e-2
 
 
 def test_normalizer_matches_concatenated_stats():
