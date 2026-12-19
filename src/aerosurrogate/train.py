@@ -47,14 +47,18 @@ def load_data(cfg):
 
 
 def force_loss(pred, b, p_std):
-    """Squared error of pressure lift and drag, in units of 0.1 (CL) and 0.01 (CD)."""
+    """Error of pressure lift and drag, in units of 0.1 (CL) and 0.01 (CD).
+
+    Quadratic when small and linear when large, so the gradient stays bounded. A plain square swamps
+    the field loss: it improved the totals but ruined the pressure field (see the README ablation).
+    """
     u = b["raw_x"][0, 2:4]
     U = u.norm()
     dp = (pred - b["y"])[b["surf"], 2:3] * p_std
     f = (b["fw"] * dp).sum(0) / (0.5 * U**2)
     d = u / U
     d_cl, d_cd = f[1] * d[0] - f[0] * d[1], f @ d
-    return (d_cl / 0.1) ** 2 + (d_cd / 0.01) ** 2
+    return sum(2 * ((1 + (e / s) ** 2).sqrt() - 1) for e, s in ((d_cl, 0.1), (d_cd, 0.01)))
 
 
 def continuity_penalty(model_out_raw, pos):
@@ -91,6 +95,12 @@ def main(argv=None):
     model = build_model(cfg["model"]["name"], **cfg["model"].get("kwargs", {})).to(device)
     if hasattr(model, "set_stats"):
         model.set_stats(norm)
+    if cfg.get("init_from"):  # fine-tuning: start from a trained model and keep its normalisation
+        ck = torch.load(cfg["init_from"], map_location="cpu", weights_only=False)
+        model.load_state_dict(ck["model"])
+        norm = Normalizer.from_state_dict(ck["norm"])
+        train_ds.norm = test_ds.norm = norm
+        print("initialised from", cfg["init_from"], flush=True)
     n_params = sum(p.numel() for p in model.parameters())
     print(f"model={cfg['model']['name']} params={n_params/1e6:.2f}M device={device}")
 

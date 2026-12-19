@@ -123,7 +123,7 @@ def test_force_loss_matches_coefficient_errors_after_subsampling():
     p = s[surf, 9]
     a, c = coeffs_from_weights(w, p, s[0, 2:4])
     a2, c2 = coeffs_from_weights(w, p + bump.numpy(), s[0, 2:4])
-    want = ((a2 - a) / 0.1) ** 2 + ((c2 - c) / 0.01) ** 2
+    want = sum(2 * (np.sqrt(1 + e**2) - 1) for e in ((a2 - a) / 0.1, (c2 - c) / 0.01))
     assert abs(force_loss(pred, b, norm.y_std[2].item()).item() / want - 1) < 1e-2
 
 
@@ -157,6 +157,20 @@ def test_training_smoke(tmp_path):
     cfg.write_text(open("configs/smoke.yaml").read().replace("out_dir: runs", f"out_dir: {tmp_path}"))
     scores = train_main(["--config", str(cfg)])
     assert np.isfinite(scores["mse_vol_p"])
+
+
+def test_finetune_starts_from_the_given_model(tmp_path):
+    text = open("configs/smoke.yaml").read().replace("out_dir: runs", f"out_dir: {tmp_path.as_posix()}")
+    cfg = tmp_path / "c.yaml"
+    cfg.write_text(text)
+    train_main(["--config", str(cfg)])
+    first = next(tmp_path.glob("*/model.pt"))
+    cfg.write_text(text.replace("lr: 1.0e-3", "lr: 0.0") + f"run_name: ft\ninit_from: {first.as_posix()}\n")
+    train_main(["--config", str(cfg)])
+    a = torch.load(first, weights_only=False)
+    b = torch.load(tmp_path / "ft_s0" / "model.pt", weights_only=False)
+    assert all(torch.equal(a["model"][k], b["model"][k]) for k in a["model"])
+    assert all(torch.equal(a["norm"][k], b["norm"][k]) for k in a["norm"])
 
 
 def test_resume_continues_from_last_checkpoint(tmp_path, monkeypatch):
