@@ -4,7 +4,7 @@
 
 Given an airfoil shape, Reynolds number and angle of attack, AeroSurrogate predicts the full velocity, pressure and turbulent-viscosity field on the ~200k-node OpenFOAM mesh in well under a second, plus lift and drag coefficients.
 
-> Status: MLP and Transolver trained on the `full` task, one seed each. The results table fills in as runs finish.
+> Status: MLP, Transolver and near-wall Transolver trained on the `full` task, one seed each. The results table fills in as runs finish.
 
 ## Results (AirfRANS `full` task, 200 test airfoils)
 
@@ -14,13 +14,22 @@ Given an airfoil shape, Reynolds number and angle of attack, AeroSurrogate predi
 | PointNet | | | | | | |
 | GraphSAGE (kNN) | | | | | | |
 | Transolver (1 seed, 140 epochs) | 3.93M | 0.0016 | 0.0034 | 1.0% | 0.9995 | 508 ms |
+| **Transolver + near-wall** (1 seed, 140 epochs) | 3.93M | 0.0009 | 0.0019 | 0.8% | 0.9997 | 495 ms |
 | OpenFOAM (reference) | – | 0 | 0 | 0 | 1 | 23 min (authors, 16 processes) |
 
 MSEs are on normalised fields. CL is the pressure part only. Inference is the median per airfoil on the full mesh, on an RTX 4060 Laptop GPU.
 
 **Speedup.** One original AirfRANS case (20,000 simpleFoam iterations, 279k cells) took the dataset authors 1,354 s on 16 processes, about 2,700 times the Transolver's 0.51 s. On this laptop (8 processes, OpenFOAM 2412 in WSL) 400 iterations scale to about 2.8 hours. Five other cases in the authors' logs took 21 to 53 minutes. The iteration count is fixed, so a run stopped at convergence could be shorter.
 
-**Drag is not solved.** The median error of the pressure part of drag is 154% for the MLP and 40% for the Transolver (Spearman 0.14 and 0.76). It is a small remainder of large cancelling pressures (median coefficient 0.003). Total drag with wall shear, from the official routine, is off by more than 10x for both models (median error about 1,800% and 1,250%), because the wall shear depends on near-wall velocity gradients that neither model resolves. Total CL is off by 5.5% and 1.2%.
+**Lift and drag**, median relative error against the official airfrans routine:
+
+| Model | Total lift | Total drag | Skin friction | Pressure drag | Total drag Spearman |
+| --- | --- | --- | --- | --- | --- |
+| MLP | 5.5% | 1,804% | 2,689% | 154% | 0.09 |
+| Transolver | 1.2% | 1,255% | 1,950% | 40% | 0.14 |
+| **Transolver + near-wall** | 0.9% | 11.5% | 0.9% | 33% | 0.76 |
+
+The near-wall model (`models/near_wall.py`) gives the network distance features down to 10 micrometres, makes velocity zero on the wall by construction, and trains on the wall slope. Pressure drag is the remaining weak spot: it is a small remainder of large cancelling pressures (median coefficient 0.003).
 
 **Inference density matters.** The Transolver trains on 32k points that always include the whole surface. One pass over the full mesh has a surface share about 5 times smaller, which biases it: median CL error 7.1%. `evaluate.predict` runs the mesh in groups at the training density instead, giving 1.0%. Compare with `evaluate.py --full-mesh`.
 

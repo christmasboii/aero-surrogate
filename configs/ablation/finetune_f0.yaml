@@ -1,0 +1,11 @@
+# Fine-tune abl_wall_dyn for 8 epochs with a bounded lift/drag loss of weight 0 (0 = control).
+seed: 0
+run_name: abl_ft_f0
+out_dir: runs
+init_from: runs/abl_wall_dyn_s0/model.pt
+data: {source: airfrans, root: data/Dataset, task: full, n_train: 240, n_val: 40}
+model:
+  name: transolver
+  kwargs: {dim: 256, depth: 8, heads: 8, slices: 32, mlp_ratio: 2, near_wall: {delta: 1.0e-4, dynamic: true}}
+train: {epochs: 8, lr: 2.0e-4, weight_decay: 1.0e-5, n_points: 32000, surface_weight: 1.0, force_weight: 0,
+        eval_every: 8, grad_accum: 1, amp: true, clip: 1.0, official: true}
