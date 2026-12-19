@@ -4,19 +4,23 @@
 
 Given an airfoil shape, Reynolds number and angle of attack, AeroSurrogate predicts the full velocity, pressure and turbulent-viscosity field on the ~200k-node OpenFOAM mesh in well under a second, plus lift and drag coefficients.
 
-> Status: week 0 scaffold. Results table below fills in as runs finish.
+> Status: MLP and Transolver trained on the `full` task, one seed each. The results table fills in as runs finish.
 
-## Results (AirfRANS `full` task)
+## Results (AirfRANS `full` task, 200 test airfoils)
 
 | Model | Params | Vol. MSE p | Surf. MSE p | CL rel. err (median) | CL Spearman | Inference |
 | --- | --- | --- | --- | --- | --- | --- |
-| MLP (1 seed, 200 epochs) | 0.27M | 0.185 | 0.433 | 6.1% | 0.997 | 46 ms |
+| MLP (1 seed, 200 epochs) | 0.27M | 0.185 | 0.433 | 5.4% | 0.996 | 24 ms |
 | PointNet | | | | | | |
 | GraphSAGE (kNN) | | | | | | |
-| Transolver | | | | | | |
-| OpenFOAM (reference) | – | 0 | 0 | 0 | 1 | minutes |
+| Transolver (1 seed, 140 epochs) | 3.93M | 0.0016 | 0.0034 | 1.0% | 0.9995 | 508 ms |
+| OpenFOAM (reference) | – | 0 | 0 | 0 | 1 | not timed yet |
 
 MSEs are on normalised fields. CL is the pressure part only. Inference is the median per airfoil on the full mesh, on an RTX 4060 Laptop GPU.
+
+**Drag is not solved.** The median error of the pressure part of drag is 154% for the MLP and 40% for the Transolver (Spearman 0.14 and 0.76). It is a small remainder of large cancelling pressures (median coefficient 0.003).
+
+**Inference density matters.** The Transolver trains on 32k points that always include the whole surface. One pass over the full mesh has a surface share about 5 times smaller, which biases it: median CL error 7.1%. `evaluate.predict` runs the mesh in groups at the training density instead, giving 1.0%. Compare with `evaluate.py --full-mesh`.
 
 ## Quickstart (Windows, RTX 4060 8 GB)
 
@@ -66,7 +70,7 @@ tests/           forward/backward for every model, physics sanity checks, traini
 
 ## Notes on the metrics
 
-`metrics.py` integrates surface **pressure** only, which gives lift and the pressure part of drag. The official AirfRANS coefficients add wall shear stress; use `airfrans.Simulation(...).force_coefficient()` for numbers you report against the paper.
+Pressure-only CL and CD use exact weights from the airfoil mesh (`data.force_weights`) and match the pressure part of `airfrans.Simulation.force_coefficient()` on all 200 test airfoils. Total CL and CD, with wall shear, come from the official routine: `evaluate.py --official`.
 
 ## Citation
 
