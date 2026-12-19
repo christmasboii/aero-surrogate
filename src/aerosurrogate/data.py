@@ -71,8 +71,9 @@ class SimDataset(Dataset):
     """
 
     def __init__(self, sims: list[np.ndarray], norm: Normalizer, n_points: int | None = None,
-                 names: list[str] | None = None):
+                 names: list[str] | None = None, weights: list[np.ndarray] | None = None):
         self.sims, self.norm, self.n_points = sims, norm, n_points
+        self.weights = weights  # surface force weights, used for CL/CD in evaluate()
         self.names = names or [f"sim_{i}" for i in range(len(sims))]
 
     def __len__(self):
@@ -138,6 +139,41 @@ def load_airfrans(root: str, task: str = "full", train: bool = True, workers: in
             for job in jobs:
                 job.result()
     return [np.load(p, mmap_mode="r") for p in paths], names
+
+
+def force_weights(sim) -> np.ndarray:
+    """(S, 2) weights w such that (w * p[:, None]).sum(0) is the pressure force / rho on the airfoil.
+
+    p is the pressure on the surface nodes in dataset order. Built from the airfoil mesh, so it
+    reproduces the pressure part of `airfrans.Simulation.force()`.
+    """
+    from airfrans.reorganize import reorganize
+
+    n_surf = int(sim.surface.sum())
+    node = reorganize(sim.position[sim.surface], sim.airfoil_position, np.arange(n_surf)[:, None])
+    node = np.asarray(node).astype(int).ravel()
+    ends = node[np.asarray(sim.airfoil.lines).reshape(-1, 3)[:, 1:]]
+    cells = sim.airfoil.ptc(pass_point_data=False).cell_data
+    nl = np.asarray(cells["Normals"])[:, :2].astype(np.float64) * np.asarray(cells["Length"])[:, None]
+    w = np.zeros((n_surf, 2))
+    for k in (0, 1):
+        np.add.at(w, ends[:, k], 0.5 * nl)
+    return w
+
+
+def load_force_weights(root: str, names: list[str]) -> list[np.ndarray]:
+    """Force weights per simulation, cached next to the fields."""
+    import airfrans as af
+
+    folder = Path(root) / "npy_cache" / "force_weights"
+    folder.mkdir(parents=True, exist_ok=True)
+    out = []
+    for n in names:
+        p = folder / f"{n}.npy"
+        if not p.exists():
+            np.save(p, force_weights(af.Simulation(root=root, name=n)))
+        out.append(np.load(p))
+    return out
 
 
 def make_synthetic(n_sims: int = 8, n_nodes: int = 2000, seed: int = 0):

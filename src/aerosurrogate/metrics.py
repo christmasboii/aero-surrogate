@@ -1,10 +1,10 @@
 """Evaluation metrics: field errors and force coefficients.
 
 Field errors are computed on normalised targets (comparable across channels and with papers).
-Force coefficients here integrate PRESSURE ONLY over the surface points, using panel
-lengths from angle-sorted surface nodes. That gives a good lift estimate and the
-pressure part of drag. For the official CL/CD (pressure + wall shear, matching the AirfRANS
-paper) use `airfrans.Simulation(...).force_coefficient()` in evaluate.py on real data.
+Pressure-only coefficients on AirfRANS use `coeffs_from_weights`, which takes exact weights from
+the airfoil mesh (data.force_weights). `pressure_force_coeffs` orders points by angle around the
+centroid: fine for the synthetic circles, wrong for many thin or cambered airfoils.
+For total CL/CD (pressure + wall shear) run `evaluate.py --official`.
 """
 from __future__ import annotations
 
@@ -39,7 +39,7 @@ def _panel_lengths(xy: np.ndarray) -> np.ndarray:
 
 
 def pressure_force_coeffs(xy, normals, p, u_inf, chord: float = 1.0) -> tuple[float, float]:
-    """(CL, CD) from surface pressure. xy, normals: (S, 2); p: (S,); u_inf: (2,) freestream.
+    """(CL, CD) from surface pressure, for shapes that are star-shaped about their centroid only. xy, normals: (S, 2); p: (S,); u_inf: (2,) freestream.
 
     Assumes normals point out of the body into the fluid, so the force on the body is -p n ds.
     """
@@ -51,6 +51,15 @@ def pressure_force_coeffs(xy, normals, p, u_inf, chord: float = 1.0) -> tuple[fl
     lift_dir = np.array([-drag_dir[1], drag_dir[0]])
     q = 0.5 * U**2 * chord  # AirfRANS pressure is kinematic (p / rho)
     return float(force @ lift_dir / q), float(force @ drag_dir / q)
+
+
+def coeffs_from_weights(w: np.ndarray, p: np.ndarray, u_inf: np.ndarray) -> tuple[float, float]:
+    """Pressure-only (CL, CD). w: (S, 2) from data.force_weights; p: (S,) kinematic pressure."""
+    w, p, u_inf = (np.asarray(a, dtype=np.float64) for a in (w, p, u_inf))
+    force = (w * p[:, None]).sum(0)
+    U = np.linalg.norm(u_inf)
+    d = u_inf / U
+    return float((force[1] * d[0] - force[0] * d[1]) / (0.5 * U**2)), float(force @ d / (0.5 * U**2))
 
 
 def coeffs_from_sample(raw_x: np.ndarray, p: np.ndarray, surf: np.ndarray) -> tuple[float, float]:

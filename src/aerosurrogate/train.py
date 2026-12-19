@@ -21,7 +21,7 @@ import torch
 import yaml
 from torch.utils.data import DataLoader
 
-from .data import Normalizer, SimDataset, collate_single, load_airfrans, make_synthetic
+from .data import Normalizer, SimDataset, collate_single, load_airfrans, load_force_weights, make_synthetic
 from .evaluate import evaluate
 from .models import build_model
 
@@ -67,7 +67,8 @@ def main(argv=None):
     norm = Normalizer.fit(train_sims)
     tcfg = cfg["train"]
     train_ds = SimDataset(train_sims, norm, n_points=tcfg.get("n_points"), names=tr_names)
-    test_ds = SimDataset(test_sims, norm, n_points=None, names=te_names)
+    weights = load_force_weights(cfg["data"]["root"], te_names) if te_names else None
+    test_ds = SimDataset(test_sims, norm, n_points=None, names=te_names, weights=weights)
     loader = DataLoader(train_ds, batch_size=1, shuffle=True, collate_fn=collate_single,
                         num_workers=tcfg.get("num_workers", 0))
 

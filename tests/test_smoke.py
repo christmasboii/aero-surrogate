@@ -1,8 +1,9 @@
 import numpy as np
+import pytest
 import torch
 
-from aerosurrogate.data import Normalizer, SimDataset, make_synthetic
-from aerosurrogate.metrics import coeffs_from_sample, pressure_force_coeffs, spearman
+from aerosurrogate.data import Normalizer, SimDataset, force_weights, make_synthetic
+from aerosurrogate.metrics import coeffs_from_sample, coeffs_from_weights, pressure_force_coeffs, spearman
 from aerosurrogate.models import REGISTRY, build_model
 from aerosurrogate.train import main as train_main
 
@@ -50,6 +51,35 @@ def test_sample_coeffs_use_dataset_normal_convention():
     surf = s[:, 11] > 0.5
     cl, _ = coeffs_from_sample(s[:, :7], -np.sign(s[:, 1]), surf)
     assert cl > 0
+
+
+def test_force_weights_on_thin_cambered_airfoil():
+    # A thin, strongly cambered body: sorting points by angle around the centroid scrambles them,
+    # weights from the mesh must not. Constant pressure gives no force; p = y gives the area.
+    from types import SimpleNamespace
+
+    pv = pytest.importorskip("pyvista")
+    pytest.importorskip("airfrans")
+    n = 400
+    th = np.linspace(0, 2 * np.pi, n, endpoint=False)
+    x = 0.5 + 0.5 * np.cos(th)
+    xy = np.stack([x, 0.4 * x * (1 - x) + 0.01 * np.sin(th)], 1)
+    lines = np.stack([np.full(n, 2), np.arange(n), np.roll(np.arange(n), -1)], 1)
+    mesh = pv.PolyData(np.column_stack([xy, np.zeros(n)]), lines=lines.ravel())
+    t = np.roll(xy, -1, 0) - np.roll(xy, 1, 0)
+    inward = np.column_stack([-t[:, 1], t[:, 0], np.zeros(n)]) / np.linalg.norm(t, axis=1)[:, None]
+    mesh.point_data["Normals"] = inward
+    mesh = mesh.compute_cell_sizes(area=False, volume=False)
+    perm = np.random.default_rng(0).permutation(n)  # dataset order differs from mesh order
+    sim = SimpleNamespace(surface=np.ones(n, bool), position=xy[perm], airfoil_position=xy, airfoil=mesh)
+    w = force_weights(sim)
+    area = np.pi * 0.5 * 0.01
+    cl, cd = coeffs_from_weights(w, np.ones(n), np.array([1.0, 0.0]))
+    assert abs(cl) < 1e-3 and abs(cd) < 1e-3
+    cl, _ = coeffs_from_weights(w, -xy[perm][:, 1], np.array([1.0, 0.0]))
+    assert abs(cl / 2 - area) < 0.05 * area
+    bad, _ = pressure_force_coeffs(xy[perm], -inward[perm, :2], -xy[perm][:, 1], np.array([1.0, 0.0]))
+    assert abs(bad / 2 - area) > 0.5 * area  # the old method fails here
 
 
 def test_normalizer_matches_concatenated_stats():
