@@ -53,6 +53,8 @@ python scripts/download_airfrans.py --root data   # resumable; rerun if interrup
 python -m aerosurrogate.train --config configs/mlp.yaml
 python -m aerosurrogate.train --config configs/transolver.yaml --seed 0
 
+# Watch a run live: double-click watch_training.bat (text) or watch_dashboard.bat (charts)
+
 # 5. Evaluate a checkpoint
 python -m aerosurrogate.evaluate --ckpt runs/transolver_full_s0/model.pt --root data/Dataset --task full
 ```
