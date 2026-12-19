@@ -61,6 +61,17 @@ def force_loss(pred, b, p_std):
     return sum(2 * ((1 + (e / s) ** 2).sqrt() - 1) for e, s in ((d_cl, 0.1), (d_cd, 0.01)))
 
 
+def point_drag_loss(pred, b, p_std):
+    """Surface pressure error weighted by how much each node contributes to drag.
+
+    Errors are squared node by node, so they cannot cancel the way they can in `force_loss`.
+    """
+    u = b["raw_x"][0, 2:4]
+    w = (b["fw"] @ (u / u.norm())).abs()
+    dp = (pred - b["y"])[b["surf"], 2] * p_std / (0.5 * (u**2).sum())
+    return ((w / w.mean()) * dp**2).mean()
+
+
 def continuity_penalty(model_out_raw, pos):
     """Placeholder hook for the physics ablation (week 3).
 
@@ -84,8 +95,8 @@ def main(argv=None):
     train_sims, tr_names, test_sims, te_names = load_data(cfg)
     norm = Normalizer.fit(train_sims)
     tcfg = cfg["train"]
-    fl = tcfg.get("force_weight", 0.0)
-    tr_w = load_force_weights(cfg["data"]["root"], tr_names) if fl else None
+    fl, pl = tcfg.get("force_weight", 0.0), tcfg.get("point_drag_weight", 0.0)
+    tr_w = load_force_weights(cfg["data"]["root"], tr_names) if fl or pl else None
     train_ds = SimDataset(train_sims, norm, n_points=tcfg.get("n_points"), names=tr_names, weights=tr_w)
     weights = load_force_weights(cfg["data"]["root"], te_names) if te_names else None
     test_ds = SimDataset(test_sims, norm, n_points=None, names=te_names, weights=weights)
@@ -159,6 +170,8 @@ def main(argv=None):
             loss = err[~surf].mean() + (sw * err[surf].mean() if surf.any() else 0.0)
             if fl:
                 loss = loss + fl * force_loss(pred, b, norm.y_std[2].item())
+            if pl:
+                loss = loss + pl * point_drag_loss(pred, b, norm.y_std[2].item())
             scaler.scale(loss / accum).backward()
             if (i + 1) % accum == 0:
                 scaler.unscale_(opt)

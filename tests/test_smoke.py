@@ -6,7 +6,7 @@ from aerosurrogate.data import Normalizer, SimDataset, force_weights, make_synth
 from aerosurrogate.evaluate import predict
 from aerosurrogate.metrics import coeffs_from_sample, coeffs_from_weights, pressure_force_coeffs, spearman
 from aerosurrogate.models import REGISTRY, build_model
-from aerosurrogate.train import force_loss, main as train_main
+from aerosurrogate.train import force_loss, point_drag_loss, main as train_main
 
 
 def test_every_model_forward_and_backward():
@@ -125,6 +125,43 @@ def test_force_loss_matches_coefficient_errors_after_subsampling():
     a2, c2 = coeffs_from_weights(w, p + bump.numpy(), s[0, 2:4])
     want = sum(2 * (np.sqrt(1 + e**2) - 1) for e in ((a2 - a) / 0.1, (c2 - c) / 0.01))
     assert abs(force_loss(pred, b, norm.y_std[2].item()).item() / want - 1) < 1e-2
+
+
+def test_naca_and_mesh_bending():
+    from airfrans.naca_generator import camber_line, thickness_dist
+
+    from aerosurrogate.design import MorphedMesh, naca4
+
+    theta = torch.tensor([4.0, 4.0, 12.0], dtype=torch.float64)
+    xc = torch.linspace(0, 1, 200, dtype=torch.float64)
+    up, lo = naca4(xc, torch.ones(200), theta), naca4(xc, -torch.ones(200), theta)
+    yc, dyc = camber_line([4.0, 4.0], xc.numpy())
+    np.testing.assert_allclose((up + lo).numpy()[:, 1] / 2, yc, atol=1e-9)
+    np.testing.assert_allclose((up - lo).norm(dim=1).numpy() / 2, thickness_dist(0.12, xc.numpy()), atol=1e-9)
+
+    s = np.concatenate([up.numpy()[::-1], lo.numpy()[1:-1]])
+    v = np.random.default_rng(0).uniform([-1, 0.3], [2, 1.5], (500, 2))
+    arr = np.zeros((len(s) + 500, 12))
+    arr[:, :2], arr[:, 2], arr[: len(s), 11] = np.concatenate([s, v]), 50.0, 1
+    arr[len(s):, 4] = np.linalg.norm(v[:, None] - s[None], axis=2).min(1)
+    mesh = MorphedMesh(arr, [4.0, 4.0, 12.0])
+    assert mesh.fit_error < 5e-5  # half the spacing of the dense curve sampling
+    th = theta.clone().requires_grad_(True)
+    raw, surf = mesh.inputs(th, torch.arange(500))
+    np.testing.assert_allclose(surf.detach().numpy(), mesh.surf0.numpy(), atol=1e-12)  # unchanged shape, unchanged mesh
+    np.testing.assert_allclose(raw[len(s):, 4].detach().numpy(), arr[len(s):, 4], atol=2e-3)
+    assert (raw[: len(s), 5:7] * (surf - surf.mean(0))).sum(1).mean() < 0  # normals point inward
+    raw[:, :5].sum().backward()
+    assert torch.isfinite(th.grad).all()
+
+
+def test_point_drag_loss_cannot_cancel():
+    sims = make_synthetic(1, 900)
+    s, norm = sims[0], Normalizer.fit(sims)
+    b = SimDataset(sims, norm, weights=[s[s[:, 11] > 0.5, 5:7]])[0]
+    pred = b["y"].clone()
+    pred[b["surf"], 2] += 1.0  # constant offset: no net force, still wrong
+    assert force_loss(pred, b, 1.0) < 1e-6 and point_drag_loss(pred, b, norm.y_std[2].item()) > 0
 
 
 def test_normalizer_matches_concatenated_stats():

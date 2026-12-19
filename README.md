@@ -33,6 +33,20 @@ The near-wall model (`models/near_wall.py`) gives the network distance features 
 
 **Inference density matters.** The Transolver trains on 32k points that always include the whole surface. One pass over the full mesh has a surface share about 5 times smaller, which biases it: median CL error 7.1%. `evaluate.predict` runs the mesh in groups at the training density instead, giving 1.0%. Compare with `evaluate.py --full-mesh`.
 
+### What it looks like
+
+![Typical test airfoil: pressure and speed from OpenFOAM, from the Transolver, and the difference](docs/figures/fields_typical.png)
+
+![Surface pressure on the typical, best and worst test airfoil by lift error](docs/figures/cp_surface.png)
+
+Cases are picked by relative lift error, so the worst one is an airfoil with almost no lift (-0.020, predicted -0.039). Field maps for the [best](docs/figures/fields_best.png) and [worst](docs/figures/fields_worst.png) case; regenerate with `python scripts/make_figures.py`.
+
+### Airfoil design prototype (not validated)
+
+`python -m aerosurrogate.design --ckpt <model.pt>` changes the NACA camber, camber position and thickness by gradient ascent on lift-to-drag, with gradients through the Transolver and a bent mesh. Gradients match finite differences, and 60 steps take about 30 s.
+
+Do not trust the resulting shapes yet. The optimiser goes to the edge of the allowed range (camber 6.5%, thickness 10%), where the model predicts negative pressure drag, which is impossible. Unconstrained it claimed a lift-to-drag ratio of 328. The tool now keeps pressure drag above a textbook estimate, but a useful result needs better pressure drag and a check in OpenFOAM. On the starting airfoil the model gives 48, OpenFOAM 64.
+
 ### Drag ablation (Transolver, 240 training airfoils, 20 epochs, scored on 40 held-out training airfoils)
 
 | Variant | Skin-friction drag err. | Pressure drag err. | Total drag err. | Surf. MSE p |
