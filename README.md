@@ -45,11 +45,23 @@ The best model adds 8 epochs with surface pressure errors weighted by their drag
 
 Cases are picked by relative lift error, so the worst one is an airfoil with almost no lift (-0.020, predicted -0.039). Field maps for the [best](docs/figures/fields_best.png) and [worst](docs/figures/fields_worst.png) case; regenerate with `python scripts/make_figures.py`. The figures show the near-wall model before drag fine-tuning.
 
-### Airfoil design prototype (not validated)
+### Airfoil design, checked in OpenFOAM
 
-`python -m aerosurrogate.design --ckpt <model.pt>` changes the NACA camber, camber position and thickness by gradient ascent on lift-to-drag, with gradients through the Transolver and a bent mesh. Gradients match finite differences, and 60 steps take about 30 s.
+`python -m aerosurrogate.design --ckpt <model.pt>` changes the NACA camber, camber position and thickness by gradient ascent on lift-to-drag, with gradients through the Transolver and a bent mesh. Gradients match finite differences, and 60 steps take about 20 s.
 
-Do not trust the resulting shapes yet. The optimiser goes to the edge of the allowed range (camber 6.5%, thickness 10%), where the model predicts negative pressure drag, which is impossible. Unconstrained it claimed a lift-to-drag ratio of 328. The tool now keeps pressure drag above a textbook estimate, but a useful result needs better pressure drag and a check in OpenFOAM. On the starting airfoil the model gives 48, OpenFOAM 64.
+Starting from a dataset airfoil (NACA 4.36/4.68/15.63 at 42.9 m/s and 3.0 degrees), it proposed 6.49/6.49/10.06. Running that shape in OpenFOAM gives a lift-to-drag ratio 33% higher than the start:
+
+| | Start, OpenFOAM | Design, OpenFOAM | Design, Transolver |
+| --- | --- | --- | --- |
+| Lift coefficient | 0.764 | 1.125 | 1.071 |
+| Total drag | 0.0120 | 0.0133 | 0.0058 |
+| Pressure drag | 0.0042 | 0.0056 | -0.0019 |
+| Skin friction | 0.0078 | 0.0077 | 0.0077 |
+| Lift / drag | 63.7 | **84.5** | 186 (125 with the drag floor) |
+
+The direction was right, the size of the gain was not: the model predicts negative pressure drag here, which is impossible, so every design still needs an OpenFOAM check. The optimiser keeps pressure drag above a textbook estimate to limit this. It is one design at one condition, and it sits at the edge of the allowed range (camber 6.5%, thickness 10%).
+
+Setup: the dataset authors' case files, the start mesh bent with `scripts/morph_openfoam.py`, OpenFOAM 2412, 10,000 iterations. The start airfoil rerun this way matches the authors' own run at the same iteration (CD 0.011999, CL 0.7638 in both). Their run shows drag within 0.3% of its 20,000-iteration value by then.
 
 ### Demo app
 
