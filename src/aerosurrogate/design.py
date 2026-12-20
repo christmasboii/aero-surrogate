@@ -66,9 +66,25 @@ class MorphedMesh:
         t = lambda a, dt=torch.float64: torch.tensor(a, dtype=dt, device=device)
         self.xc, self.side, self.surf0 = t(st[order]), t(sd[order]), t(pos)
         self.vol0, self.d0 = t(vol[:, :2]), t(vol[:, 4])
+        self.vol_orig, self.u0 = self.vol0, self.u_inf  # as in the dataset, for set_flow
         self.near = t(near, torch.long)
         self.base_curve = naca4(self.xc, self.side, self.theta0)
         self.normals0 = arr[surf, 5:7][order]
+
+    def set_flow(self, speed: float, aoa_deg: float):
+        """Change the inlet flow, and turn the wake refinement of the mesh to the new angle.
+
+        Dataset meshes are dense along the wake, which leaves the trailing edge at the angle of attack.
+        The model reads that density: with the wake left at the old angle, the pressure drag error on
+        24 test airfoils was 7 times larger than on their own meshes; turned, it is about the same.
+        """
+        old = self.u0[1] / self.u0[0]
+        a = np.radians(aoa_deg)
+        x = (self.vol_orig[:, 0] - 1).clamp(min=0)
+        off = (self.vol_orig[:, 1] - old * x) / (0.5 + 0.5 * x)
+        self.vol0 = self.vol_orig.clone()
+        self.vol0[:, 1] += (np.tan(a) - old) * x * torch.exp(-(off**2))
+        self.u_inf = torch.tensor([speed * np.cos(a), speed * np.sin(a)], dtype=torch.float64, device=self.vol0.device)
 
     def sample(self, n_points: int, gen) -> torch.Tensor:
         """Random volume nodes, the same density as in training (favouring any region biases the model)."""

@@ -154,6 +154,14 @@ def test_naca_and_mesh_bending():
     raw[:, :5].sum().backward()
     assert torch.isfinite(th.grad).all()
 
+    before = mesh.vol0.clone()
+    mesh.set_flow(60.0, 5.0)
+    moved = mesh.vol0 - before
+    assert (moved[before[:, 0] <= 1] == 0).all() and moved[before[:, 0] > 1.1, 1].max() > 0  # only the wake turns
+    np.testing.assert_allclose(mesh.u_inf.norm().item(), 60.0)
+    mesh.set_flow(50.0, 0.0)
+    np.testing.assert_allclose(mesh.vol0.numpy(), before.numpy(), atol=1e-12)
+
 
 def test_point_drag_loss_cannot_cancel():
     sims = make_synthetic(1, 900)
@@ -250,3 +258,18 @@ def test_prefetch_keeps_order_and_errors():
     assert next(it) == 1
     with pytest.raises(ValueError):
         next(it)
+
+
+def test_uncertainty_calibration():
+    from aerosurrogate.uncertainty import report, summarise
+    rng = np.random.default_rng(0)
+    true_std = rng.uniform(0.1, 3, 4000)
+    err = rng.normal(0, true_std)
+    good, useless = summarise(err, true_std / 2), summarise(err, rng.permutation(true_std))
+    assert good["spearman"] > 0.4 > 0.1 > abs(useless["spearman"])
+    assert good["error_kept80"] < 0.9 < useless["error_kept80"]
+    assert good["coverage90_raw"] < 0.75  # half the true spread is overconfident
+    assert abs(good["coverage90_calibrated"] - 0.9) < 0.02
+    coef = rng.normal(1, 0.1, (30, 4, 4))
+    r = report({"coef": coef, "field_p": rng.random((30, 50, 2))})
+    assert r["members"] == 3 and r["airfoils"] == 30

@@ -51,6 +51,12 @@ Cases are picked by relative lift error, so the worst one is an airfoil with alm
 
 Do not trust the resulting shapes yet. The optimiser goes to the edge of the allowed range (camber 6.5%, thickness 10%), where the model predicts negative pressure drag, which is impossible. Unconstrained it claimed a lift-to-drag ratio of 328. The tool now keeps pressure drag above a textbook estimate, but a useful result needs better pressure drag and a check in OpenFOAM. On the starting airfoil the model gives 48, OpenFOAM 64.
 
+### Demo app
+
+`pip install -e .[demo,data]`, then `python app/app.py` and open http://127.0.0.1:7860. Choose a shape, speed and angle; the page shows the predicted flow, surface pressure, lift and drag. It runs on your computer only, and needs the prepared dataset and a trained model.
+
+New shapes reuse the mesh of a similar dataset airfoil, bent to fit. The mesh must also be turned to the new angle: its points are dense along the wake, and the model reads that density. On 24 test airfoils rebuilt from a neighbour's mesh, leaving the wake at the old angle gave a median pressure drag error of 0.0112; turning it gave 0.0018, against 0.0016 on their own meshes.
+
 ### Drag ablation (Transolver, 240 training airfoils, 20 epochs, scored on 40 held-out training airfoils)
 
 | Variant | Skin-friction drag err. | Pressure drag err. | Total drag err. | Surf. MSE p |
