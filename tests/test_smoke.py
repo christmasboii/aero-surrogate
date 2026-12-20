@@ -236,3 +236,17 @@ def test_resume_continues_from_last_checkpoint(tmp_path, monkeypatch):
     train_main(["--config", str(cfg), "--resume"])
     after = torch.load(last, weights_only=False)
     assert after["epoch"] == 2 and after["step"] == before["step"] + 8  # exactly one more epoch
+
+
+def test_prefetch_keeps_order_and_errors():
+    from aerosurrogate.data import prefetch
+    assert list(prefetch(range(20))) == list(range(20))
+
+    def broken():
+        yield 1
+        raise ValueError("bad file")
+
+    it = prefetch(broken())
+    assert next(it) == 1
+    with pytest.raises(ValueError):
+        next(it)

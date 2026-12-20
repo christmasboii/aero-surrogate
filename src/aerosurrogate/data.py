@@ -18,6 +18,9 @@ from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
+import queue
+import threading
+
 import numpy as np
 import torch
 from torch.utils.data import Dataset
@@ -81,6 +84,8 @@ class SimDataset(Dataset):
 
     def __getitem__(self, i):
         s = self.sims[i]
+        if isinstance(s, np.memmap):  # a plain read: mapped pages pile up in RAM and thrash when it is short
+            s = np.load(s.filename)
         surf = s[:, SURF_COL] > 0.5
         if self.n_points is not None and len(s) > self.n_points:
             surf_idx = np.flatnonzero(surf)
@@ -101,6 +106,37 @@ class SimDataset(Dataset):
             "surf": torch.tensor(surf),
             "name": self.names[i],
         }
+
+
+def prefetch(loader, depth: int = 2):
+    """Iterate over loader in a background thread, so that disk reads overlap with the GPU work."""
+    q, end, stop = queue.Queue(depth), object(), threading.Event()
+
+    def put(item):
+        while not stop.is_set():
+            try:
+                return q.put(item, timeout=0.5)
+            except queue.Full:
+                pass
+
+    def work():
+        try:
+            for b in loader:
+                put(b)
+                if stop.is_set():
+                    return
+            put(end)
+        except BaseException as e:  # hand errors to the training loop
+            put(e)
+
+    threading.Thread(target=work, daemon=True).start()
+    try:
+        while (b := q.get()) is not end:
+            if isinstance(b, BaseException):
+                raise b
+            yield b
+    finally:
+        stop.set()
 
 
 def collate_single(batch):

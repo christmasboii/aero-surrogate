@@ -3,7 +3,7 @@
 seed: 0
 run_name: transolver_nearwall_drag_full
 out_dir: runs
-init_from: runs/transolver_nearwall_full_s0/model.pt
+init_from: runs/transolver_nearwall_full_s{seed}/model.pt
 data: {source: airfrans, root: data/Dataset, task: full}
 model:
   name: transolver

@@ -21,7 +21,7 @@ import torch
 import yaml
 from torch.utils.data import DataLoader
 
-from .data import Normalizer, SimDataset, collate_single, load_airfrans, load_force_weights, make_synthetic
+from .data import Normalizer, SimDataset, collate_single, load_airfrans, load_force_weights, make_synthetic, prefetch
 from .evaluate import evaluate, official_coefficients
 from .models import build_model
 
@@ -107,6 +107,7 @@ def main(argv=None):
     if hasattr(model, "set_stats"):
         model.set_stats(norm)
     if cfg.get("init_from"):  # fine-tuning: start from a trained model and keep its normalisation
+        cfg["init_from"] = str(cfg["init_from"]).format(seed=seed)
         ck = torch.load(cfg["init_from"], map_location="cpu", weights_only=False)
         model.load_state_dict(ck["model"])
         norm = Normalizer.from_state_dict(ck["norm"])
@@ -157,7 +158,7 @@ def main(argv=None):
     for epoch in range(start, tcfg["epochs"]):
         model.train()
         running = 0.0
-        for i, b in enumerate(loader):
+        for i, b in enumerate(prefetch(loader)):
             b = {k: (v.to(device) if torch.is_tensor(v) else v) for k, v in b.items()}
             with torch.autocast(device.type, dtype=amp_dtype, enabled=use_amp):
                 pred = model(b)
