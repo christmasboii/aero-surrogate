@@ -61,6 +61,18 @@ Three separately trained copies predict every test airfoil; where they disagree,
 
 The spread is a useful warning for drag: the fifth of airfoils with the largest spread has a mean drag error about 4 times that of the rest. It is a weak guide for skin friction. The raw spread is overconfident, so intervals must be widened by calibration. For the pressure field, spread and error rank airfoils almost identically (0.97), but only roughly match point by point (0.51). The calibration halves both come from the test set, so this says nothing yet about unfamiliar speeds or angles.
 
+### Where it breaks: speeds it never saw
+
+AirfRANS `reynolds` task: trained on 504 airfoils at 47 to 78 m/s, scored on 496 at 31 to 47 and 78 to 94 m/s. One seed each; median errors.
+
+| | Total lift | Total drag | Pressure drag | Skin friction | Surf. MSE p | Total drag Spearman |
+| --- | --- | --- | --- | --- | --- | --- |
+| MLP | 9.9% | 1,743% | 366% | 2,612% | 1.05 | -0.14 |
+| **Transolver + near-wall + drag fine-tuning** | **1.8%** | **24%** | **67%** | **2.1%** | **0.008** | **0.48** |
+| Same model on familiar speeds (`full` task, 3 seeds) | 0.7% | 7.6% | 23% | 1.1% | 0.0016 | 0.85 |
+
+Lift and skin friction hold up; drag does not. The slowest air is hardest: on a sample of 90 of these airfoils, pressure drag error is 133% at 31 to 39 m/s and 33% at 78 to 86 m/s (`scripts/score_by_speed.py`). Part of the drop may come from training on 504 airfoils, not 800.
+
 ### Airfoil design, checked in OpenFOAM
 
 `python -m aerosurrogate.design --ckpt <model.pt>` changes the NACA camber, camber position and thickness by gradient ascent on lift-to-drag, with gradients through the Transolver and a bent mesh. Gradients match finite differences, and 60 steps take about 20 s.

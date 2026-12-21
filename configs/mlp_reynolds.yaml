@@ -1,0 +1,7 @@
+# MLP baseline on the AirfRANS `reynolds` task. Otherwise identical to mlp.yaml.
+seed: 0
+run_name: mlp_reynolds
+out_dir: runs
+data: {source: airfrans, root: data/Dataset, task: reynolds}
+model: {name: mlp, kwargs: {dim: 256, depth: 5}}
+train: {epochs: 200, lr: 1.0e-3, n_points: 32000, surface_weight: 1.0, eval_every: 100, grad_accum: 1, official: true}
