@@ -4,7 +4,7 @@
 
 Given an airfoil shape, Reynolds number and angle of attack, AeroSurrogate predicts the full velocity, pressure and turbulent-viscosity field on the ~200k-node OpenFOAM mesh in well under a second, plus lift and drag coefficients.
 
-> Status: MLP, Transolver and near-wall Transolver trained on the `full` task, one seed each. The results table fills in as runs finish.
+> Status: MLP and Transolver (one seed each) and the near-wall Transolver (three seeds) are trained on the `full` task. Runs on unseen speeds and angles are in progress.
 
 ## Results (AirfRANS `full` task, 200 test airfoils)
 
@@ -14,8 +14,8 @@ Given an airfoil shape, Reynolds number and angle of attack, AeroSurrogate predi
 | PointNet | | | | | | |
 | GraphSAGE (kNN) | | | | | | |
 | Transolver (1 seed, 140 epochs) | 3.93M | 0.0016 | 0.0034 | 1.0% | 0.9995 | 508 ms |
-| Transolver + near-wall (1 seed, 140 epochs) | 3.93M | 0.0009 | 0.0019 | 0.8% | 0.9997 | 495 ms |
-| **+ drag fine-tuning** (1 seed, 8 more epochs) | 3.93M | 0.0008 | 0.0018 | 0.8% | 0.9998 | 498 ms |
+| Transolver + near-wall (3 seeds, 140 epochs) | 3.93M | 0.0007 ± 0.0001 | 0.0016 ± 0.0003 | 0.9% ± 0.04 | 0.9996 | 496 ms |
+| **+ drag fine-tuning** (3 seeds, 8 more epochs) | 3.93M | 0.0007 ± 0.0001 | 0.0016 ± 0.0002 | 0.7% ± 0.04 | 0.9997 | 497 ms |
 | OpenFOAM (reference) | – | 0 | 0 | 0 | 1 | 23 min (authors, 16 processes) |
 
 MSEs are on normalised fields. CL is the pressure part only. Inference is the median per airfoil on the full mesh, on an RTX 4060 Laptop GPU.
@@ -28,8 +28,11 @@ MSEs are on normalised fields. CL is the pressure part only. Inference is the me
 | --- | --- | --- | --- | --- | --- |
 | MLP | 5.5% | 1,804% | 2,689% | 154% | 0.09 |
 | Transolver | 1.2% | 1,255% | 1,950% | 40% | 0.14 |
-| Transolver + near-wall | 0.9% | 11.5% | 0.9% | 33% | 0.76 |
-| **+ drag fine-tuning** | 0.8% | 7.7% | 0.8% | 23% | 0.87 |
+| Transolver + near-wall (3 seeds) | 0.88% ± 0.03 | 11.1% ± 1.8 | 1.2% ± 0.2 | 33% ± 6 | 0.77 ± 0.02 |
+| **+ drag fine-tuning** (3 seeds) | 0.72% ± 0.04 | 7.6% ± 1.9 | 1.1% ± 0.3 | 23% ± 5 | 0.85 ± 0.02 |
+| **Average of the 3 fine-tuned models** | **0.51%** | **6.2%** | 1.1% | **18%** | **0.88** |
+
+± is the standard deviation between seeds.
 
 The near-wall model (`models/near_wall.py`) gives the network distance features down to 10 micrometres, makes velocity zero on the wall by construction, and trains on the wall slope. Pressure drag is the remaining weak spot: it is a small remainder of large cancelling pressures (median coefficient 0.003).
 
@@ -44,6 +47,19 @@ The best model adds 8 epochs with surface pressure errors weighted by their drag
 ![Surface pressure on the typical, best and worst test airfoil by lift error](docs/figures/cp_surface.png)
 
 Cases are picked by relative lift error, so the worst one is an airfoil with almost no lift (-0.020, predicted -0.039). Field maps for the [best](docs/figures/fields_best.png) and [worst](docs/figures/fields_worst.png) case; regenerate with `python scripts/make_figures.py`. The figures show the near-wall model before drag fine-tuning.
+
+### Does it know when it is wrong?
+
+Three separately trained copies predict every test airfoil; where they disagree, the model should be less sure (`python -m aerosurrogate.uncertainty`).
+
+| | Lift | Total drag | Pressure drag | Skin friction |
+| --- | --- | --- | --- | --- |
+| Rank correlation of spread with actual error | 0.35 | 0.48 | 0.49 | 0.23 |
+| Mean error after dropping the 20% least certain airfoils | -23% | -39% | -40% | -9% |
+| True value inside the raw 90% interval | 79% | 75% | 75% | 56% |
+| Same, after calibration on the other half of the airfoils | 90% | 90% | 90% | 90% |
+
+The spread is a useful warning for drag: the fifth of airfoils with the largest spread has a mean drag error about 4 times that of the rest. It is a weak guide for skin friction. The raw spread is overconfident, so intervals must be widened by calibration. For the pressure field, spread and error rank airfoils almost identically (0.97), but only roughly match point by point (0.51). The calibration halves both come from the test set, so this says nothing yet about unfamiliar speeds or angles.
 
 ### Airfoil design, checked in OpenFOAM
 
