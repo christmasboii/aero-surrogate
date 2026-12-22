@@ -1,26 +1,24 @@
 # AeroSurrogate
 
-**Transformer and graph neural network surrogates for RANS airflow, with uncertainty and a solver-in-the-loop fallback, benchmarked on AirfRANS.**
+**A Transolver (physics-attention transformer) surrogate for RANS airflow around airfoils, with ensemble uncertainty and an OpenFOAM-checked design loop, benchmarked on AirfRANS against an MLP baseline.**
 
 Given an airfoil shape, Reynolds number and angle of attack, AeroSurrogate predicts the full velocity, pressure and turbulent-viscosity field on the ~200k-node OpenFOAM mesh in well under a second, plus lift and drag coefficients.
 
-> Status: MLP and Transolver (one seed each) and the near-wall Transolver (three seeds) are trained on the `full` task. Runs on unseen speeds and angles are in progress.
+> Status: MLP and Transolver (one seed each) and the near-wall Transolver (three seeds) are trained on the `full` task; the near-wall Transolver and the MLP also on unseen speeds and unseen angles (one seed each). PointNet and kNN GraphSAGE models are implemented and unit-tested but not trained or benchmarked.
 
 ## Results (AirfRANS `full` task, 200 test airfoils)
 
 | Model | Params | Vol. MSE p | Surf. MSE p | CL rel. err (median) | CL Spearman | Inference |
 | --- | --- | --- | --- | --- | --- | --- |
-| MLP (1 seed, 200 epochs) | 0.27M | 0.185 | 0.433 | 5.4% | 0.996 | 24 ms |
-| PointNet | | | | | | |
-| GraphSAGE (kNN) | | | | | | |
-| Transolver (1 seed, 140 epochs) | 3.93M | 0.0016 | 0.0034 | 1.0% | 0.9995 | 508 ms |
+| MLP (1 seed, 200 epochs) | 0.27M | 0.185 | 0.433 | 5.4% | 0.996 | 45 ms |
+| Transolver (1 seed, 140 epochs) | 3.93M | 0.0016 | 0.0034 | 1.0% | 0.9995 | 495 ms |
 | Transolver + near-wall (3 seeds, 140 epochs) | 3.93M | 0.0007 ± 0.0001 | 0.0016 ± 0.0003 | 0.9% ± 0.04 | 0.9996 | 496 ms |
 | **+ drag fine-tuning** (3 seeds, 8 more epochs) | 3.93M | 0.0007 ± 0.0001 | 0.0016 ± 0.0002 | 0.7% ± 0.04 | 0.9997 | 497 ms |
 | OpenFOAM (reference) | – | 0 | 0 | 0 | 1 | 23 min (authors, 16 processes) |
 
 MSEs are on normalised fields. CL is the pressure part only. Inference is the median per airfoil on the full mesh, on an RTX 4060 Laptop GPU.
 
-**Speedup.** One original AirfRANS case (20,000 simpleFoam iterations, 279k cells) took the dataset authors 1,354 s on 16 processes, about 2,700 times the Transolver's 0.51 s. On this laptop (8 processes, OpenFOAM 2412 in WSL) 400 iterations scale to about 2.8 hours. Five other cases in the authors' logs took 21 to 53 minutes. The iteration count is fixed, so a run stopped at convergence could be shorter.
+**Speedup.** One original AirfRANS case (20,000 simpleFoam iterations, 279k cells) took the dataset authors 1,354 s on 16 processes, about 2,700 times the Transolver's 0.50 s. On this laptop (8 processes, OpenFOAM 2412 in WSL) 400 iterations scale to about 2.8 hours. Five other cases in the authors' logs took 21 to 53 minutes. The iteration count is fixed, so a run stopped at convergence could be shorter.
 
 **Lift and drag**, median relative error against the official airfrans routine:
 
@@ -135,7 +133,7 @@ Started late and bounded, the lift/drag loss no longer ruins the field, but surf
 ## Quickstart (Windows, RTX 4060 8 GB)
 
 ```bash
-# 1. Environment (Python 3.11 recommended)
+# 1. Environment (Python 3.11 or 3.12)
 python -m venv .venv && .venv\Scripts\activate
 pip install torch --index-url https://download.pytorch.org/whl/cu124
 pip install -e ".[data,track,dev]"
@@ -163,22 +161,25 @@ The first training run converts the simulations to a float32 cache in `data/Data
 ```
 src/aerosurrogate/
   data.py        AirfRANS loading, normalisation, surface-preserving subsampling, synthetic data
-  models/        mlp, pointnet, kNN GraphSAGE, Transolver (physics attention)
+  models/        Transolver (physics attention), near-wall wrapper, MLP; PointNet and kNN GraphSAGE (unit-tested, not benchmarked)
   train.py       one entry point, YAML configs, bf16 autocast, OneCycle, optional W&B
   evaluate.py    field MSEs, CL/CD errors, Spearman rank, inference time
   metrics.py     pressure-force integration, metric helpers
-configs/         smoke (synthetic), mlp, graphsage, transolver
+configs/         smoke (synthetic), mlp, transolver, near-wall and drag variants per task, ablations
 tests/           forward/backward for every model, physics sanity checks, training smoke test
 ```
 
-## Roadmap
+## What is done and what is not
 
-- [x] Week 0: scaffold, all models run, tests pass
-- [ ] Week 1: real data, MLP baseline, eval harness matches the paper's MLP numbers
-- [ ] Week 2: GraphSAGE / PointNet / MeshGraphNet-style GNN on mesh edges, W&B
-- [ ] Week 3: Transolver on all four tasks, 3 seeds, continuity-loss ablation, OOD report
-- [ ] Week 4: 5-model ensemble uncertainty + calibration; own OpenFOAM cases; solver-in-the-loop fallback
-- [ ] Week 5: gradient-based shape optimisation verified in OpenFOAM; Gradio demo on Hugging Face Spaces
+- [x] Real AirfRANS data, MLP baseline, evaluation against the official airfrans force routine
+- [x] Transolver and near-wall Transolver on the `full` task (3 seeds), drag fine-tuning, ablations
+- [x] Unseen speeds (`reynolds`) and unseen angles (`aoa`), one seed each, against the MLP
+- [x] 3-model ensemble uncertainty with split-conformal calibration
+- [x] Gradient-based shape design, checked in OpenFOAM (one design)
+- [x] Local Gradio demo
+- [ ] Graph networks (PointNet, GraphSAGE, MeshGraphNet-style) trained and benchmarked
+- [ ] `scarce` task; more seeds on the out-of-distribution tasks
+- [ ] Solver-in-the-loop fallback when the ensemble is unsure
 
 ## Notes on the metrics
 
