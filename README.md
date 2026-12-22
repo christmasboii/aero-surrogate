@@ -73,6 +73,19 @@ AirfRANS `reynolds` task: trained on 504 airfoils at 47 to 78 m/s, scored on 496
 
 Lift and skin friction hold up; drag does not. The slowest air is hardest: on a sample of 90 of these airfoils, pressure drag error is 133% at 31 to 39 m/s and 33% at 78 to 86 m/s (`scripts/score_by_speed.py`). Part of the drop may come from training on 504 airfoils, not 800.
 
+### Where it breaks: angles it never saw
+
+AirfRANS `aoa` task: trained on 804 airfoils at -2.5 to 12.5 degrees, scored on 196 below (111) or above (85) that range. One seed each; median errors.
+
+| | Total lift | Total drag | Pressure drag | Skin friction | Surf. MSE p | Total drag Spearman |
+| --- | --- | --- | --- | --- | --- | --- |
+| MLP | 8.4% | 1,620% | 201% | 2,664% | 3.17 | 0.27 |
+| Transolver + near-wall | 3.2% | 27% | 64% | 1.7% | 0.051 | 0.66 |
+| **+ drag fine-tuning** | 3.8% | **25%** | **61%** | 1.8% | 0.051 | **0.72** |
+| Same model on familiar angles (`full` task, 3 seeds) | 0.7% | 7.6% | 23% | 1.1% | 0.0016 | 0.85 |
+
+New angles are harder than new speeds: surface pressure error is about 30 times the familiar value (5 times for speeds), and the turbulence field degrades most. Drag fine-tuning helps drag here but costs some lift.
+
 ### Airfoil design, checked in OpenFOAM
 
 `python -m aerosurrogate.design --ckpt <model.pt>` changes the NACA camber, camber position and thickness by gradient ascent on lift-to-drag, with gradients through the Transolver and a bent mesh. Gradients match finite differences, and 60 steps take about 20 s.
