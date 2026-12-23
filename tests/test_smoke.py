@@ -21,20 +21,49 @@ def test_every_model_forward_and_backward():
         out.pow(2).mean().backward()
 
 
-@pytest.mark.parametrize("dynamic", [False, True])
-def test_near_wall_wrapper(dynamic):
+@pytest.mark.parametrize("dynamic,speed_free", [(False, False), (True, False), (True, True)])
+def test_near_wall_wrapper(dynamic, speed_free):
     sims = make_synthetic(2, 600)
     norm = Normalizer.fit(sims)
     b = SimDataset(sims, norm)[0]
     for name in REGISTRY:
         kw = {"dim": 32, "depth": 2} | ({"heads": 4, "slices": 8} if name == "transolver" else {})
-        m = build_model(name, near_wall={"dynamic": dynamic}, **kw)
+        m = build_model(name, near_wall={"dynamic": dynamic, "nut_dynamic": speed_free,
+                                         "speed_free_inputs": speed_free}, **kw)
         m.set_stats(norm)
         out = m(b)
         vel = norm.y_inv(out)[b["surf"], :2]
         assert vel.abs().max() < 1e-3, name  # no slip by construction
         (((out - b["y"]) * m.error_weight(b)) ** 2).mean().backward()
         assert all(torch.isfinite(p.grad).all() for p in m.parameters() if p.grad is not None), name
+
+
+def test_speed_free_inputs_ignore_speed_except_log_feature():
+    """Two flows that differ only in speed give identical inputs apart from the log-speed features."""
+    from aerosurrogate.models import near_wall as nw
+
+    sims = make_synthetic(1, 300)
+    norm = Normalizer.fit(sims)
+    b = SimDataset(sims, norm)[0]
+    seen = []
+    base = type("Spy", (torch.nn.Module,), {"forward": lambda self, bb: seen.append(bb["x"]) or bb["x"][:, :4]})()
+    m = nw.NearWall(base, dynamic=True, nut_dynamic=True, speed_free_inputs=True)
+    m.set_stats(norm)
+    fast = dict(b, raw_x=b["raw_x"].clone())
+    fast["raw_x"][:, 2:4] *= 1.5
+    m(b), m(fast)
+    diff = (seen[0] - seen[1]).abs().amax(0)
+    assert diff[2] < 1e-5 and diff[3] > 0.1  # same angle, different log speed
+    assert diff[-1] > 0.1 and diff[[0, 1, 4, 5, 6]].max() < 1e-6
+
+
+def test_speed_edge_split():
+    from aerosurrogate.train import speed_edge_split
+
+    names = [f"airFoil2D_SST_{u}_1.0_2.0" for u in (50.0, 31.5, 80.2, 60.0, 47.0, 70.1, 65.0, 40.0)]
+    lo, hi = speed_edge_split(names, 0.25)
+    assert sorted(names[i].split("_")[2] for i in lo) == ["31.5", "40.0"]
+    assert sorted(names[i].split("_")[2] for i in hi) == ["70.1", "80.2"]
 
 
 def test_near_wall_weight_recovers_wall_slope():

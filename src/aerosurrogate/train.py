@@ -39,11 +39,28 @@ def load_data(cfg):
         test = make_synthetic(d.get("n_test", 4), d.get("n_nodes", 2000), seed=1)
         return train, None, test, None
     train, tr_names = load_airfrans(d["root"], d["task"], train=True)
+    if d.get("speed_edges"):  # pseudo out-of-distribution: train on middle speeds, score on the outer ones
+        lo, hi = speed_edge_split(tr_names, d["speed_edges"])
+        mid = [i for i in range(len(train)) if i not in set(lo) | set(hi)]
+        val = lo + hi
+        return [train[i] for i in mid], [tr_names[i] for i in mid], [train[i] for i in val], [tr_names[i] for i in val]
     if d.get("n_val"):  # ablations: score on held-out TRAINING airfoils, never on the test set
         k, n = d["n_val"], d.get("n_train", len(train) - d["n_val"])
         return train[k:k + n], tr_names[k:k + n], train[:k], tr_names[:k]
     test, te_names = load_airfrans(d["root"], d["task"], train=False)
     return train, tr_names, test, te_names
+
+
+def speed_of(name: str) -> float:
+    """Inlet speed in m/s from an AirfRANS simulation name (airFoil2D_SST_<U>_<aoa>_...)."""
+    return float(name.split("_")[2])
+
+
+def speed_edge_split(names, frac):
+    """Indices of the slowest and fastest `frac` of the simulations, by inlet speed."""
+    order = sorted(range(len(names)), key=lambda i: speed_of(names[i]))
+    k = int(round(frac * len(names)))
+    return order[:k], order[-k:]
 
 
 def force_loss(pred, b, p_std):

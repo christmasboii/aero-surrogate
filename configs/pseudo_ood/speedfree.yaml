@@ -1,0 +1,11 @@
+# As base.yaml, with speed-free inputs and turbulent viscosity scaled by the inlet speed.
+seed: 0
+run_name: pood_speedfree
+out_dir: runs
+data: {source: airfrans, root: data/Dataset, task: reynolds, speed_edges: 0.25}
+model:
+  name: transolver
+  kwargs: {dim: 256, depth: 8, heads: 8, slices: 32, mlp_ratio: 2, near_wall: {delta: 1.0e-4, dynamic: true, nut_dynamic: true, speed_free_inputs: true}}
+train: {epochs: 100, lr: 1.0e-3, weight_decay: 1.0e-5, n_points: 32000, surface_weight: 1.0,
+        eval_every: 50, grad_accum: 1, amp: true, clip: 1.0, official: true}
+wandb: {enabled: false, project: aero-surrogate}
