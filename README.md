@@ -57,19 +57,32 @@ Three separately trained copies predict every test airfoil; where they disagree,
 | True value inside the raw 90% interval | 79% | 75% | 75% | 56% |
 | Same, after calibration on the other half of the airfoils | 90% | 90% | 90% | 90% |
 
-The spread is a useful warning for drag: the fifth of airfoils with the largest spread has a mean drag error about 4 times that of the rest. It is a weak guide for skin friction. The raw spread is overconfident, so intervals must be widened by calibration. For the pressure field, spread and error rank airfoils almost identically (0.97), but only roughly match point by point (0.51). The calibration halves both come from the test set, so this says nothing yet about unfamiliar speeds or angles.
+The spread is a useful warning for drag: the fifth of airfoils with the largest spread has a mean drag error about 4 times that of the rest. It is a weak guide for skin friction. The raw spread is overconfident, so intervals must be widened by calibration. For the pressure field, spread and error rank airfoils almost identically (0.97), but only roughly match point by point (0.51). The calibration halves both come from the test set; the next section repeats the test on unfamiliar speeds.
 
 ### Where it breaks: speeds it never saw
 
-AirfRANS `reynolds` task: trained on 504 airfoils at 47 to 78 m/s, scored on 496 at 31 to 47 and 78 to 94 m/s. One seed each; median errors.
+AirfRANS `reynolds` task: trained on 504 airfoils at 47 to 78 m/s, scored on 496 at 31 to 47 and 78 to 94 m/s. Median errors; ± is the standard deviation between seeds.
 
 | | Total lift | Total drag | Pressure drag | Skin friction | Surf. MSE p | Total drag Spearman |
 | --- | --- | --- | --- | --- | --- | --- |
-| MLP | 9.9% | 1,743% | 366% | 2,612% | 1.05 | -0.14 |
-| **Transolver + near-wall + drag fine-tuning** | **1.8%** | **24%** | **67%** | **2.1%** | **0.008** | **0.48** |
+| MLP (1 seed) | 9.9% | 1,743% | 366% | 2,612% | 1.05 | -0.14 |
+| **Transolver + near-wall + drag fine-tuning** (3 seeds) | **1.7% ± 0.3** | **21% ± 4** | **58% ± 9** | **2.1% ± 0.1** | **0.0075** | **0.64 ± 0.14** |
+| Average of the 3 fine-tuned models | 1.4% | 19% | 51% | 2.0% | | 0.69 |
 | Same model on familiar speeds (`full` task, 3 seeds) | 0.7% | 7.6% | 23% | 1.1% | 0.0016 | 0.85 |
 
-Lift and skin friction hold up; drag does not. The slowest air is hardest: on a sample of 90 of these airfoils, pressure drag error is 133% at 31 to 39 m/s and 33% at 78 to 86 m/s (`scripts/score_by_speed.py`). Part of the drop may come from training on 504 airfoils, not 800.
+Lift and skin friction hold up; drag does not. The slowest air is hardest: for the 3-model average, pressure drag error is 104% at 31 to 39 m/s, 40% at 39 to 47, 38% at 78 to 86 and 49% at 86 to 94 m/s. Part of the drop may come from training on 504 airfoils, not 800.
+
+**Does disagreement flag unfamiliar speeds?** Partly. The same test on the three `reynolds` models (`runs/uncertainty_reynolds.json`):
+
+| | Lift | Total drag | Pressure drag | Skin friction |
+| --- | --- | --- | --- | --- |
+| Median spread, unfamiliar / familiar speeds | 1.6x | 1.8x | 1.9x | 1.6x |
+| Median error, unfamiliar / familiar speeds | 2.8x | 3.0x | 2.8x | 1.9x |
+| Spread separates unfamiliar from familiar airfoils (AUROC) | 0.64 | 0.74 | 0.72 | 0.68 |
+| Rank correlation of spread with actual error | 0.23 | 0.39 | 0.38 | 0.10 |
+| True value inside the raw 90% interval | 62% | 60% | 60% | 49% |
+
+The spread grows away from the training speeds, and it tracks distance from the training range about as well as the error does (rank correlation 0.39 and 0.35 for drag). But it grows less than the error, so raw intervals are more overconfident than on familiar speeds (60% coverage against 75%). Calibrating on half of the unfamiliar airfoils restores 90%, which needs simulations at those speeds. The familiar figures come from the `full` models, trained on 800 airfoils rather than 504.
 
 ### Where it breaks: angles it never saw
 
