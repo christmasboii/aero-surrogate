@@ -202,9 +202,9 @@ tests/           forward/backward for every model, physics sanity checks, traini
 
 Pressure-only CL and CD use exact weights from the airfoil mesh (`data.force_weights`) and match the pressure part of `airfrans.Simulation.force_coefficient()` on all 200 test airfoils. Total CL and CD, with wall shear, come from the official routine: `evaluate.py --official`.
 
-## Data and citation
+## Licence, data and citation
 
-The AirfRANS data is not included here; `scripts/download_airfrans.py` fetches it from the authors. It is released under the Open Data Commons Open Database License (ODbL) v1.0. The figures in `docs/figures` are produced from it.
+The code is under the MIT licence (see `LICENSE`). The AirfRANS data is not included here; `scripts/download_airfrans.py` fetches it from the authors. It is released under the Open Data Commons Open Database License (ODbL) v1.0. The figures in `docs/figures` are produced from it.
 
 
 Bonnet et al., *AirfRANS: High Fidelity Computational Fluid Dynamics Dataset for Approximating Reynolds-Averaged Navier–Stokes Solutions*, NeurIPS 2022 Datasets and Benchmarks. Wu et al., *Transolver: A Fast Transformer Solver for PDEs on General Geometries*, ICML 2024.
