@@ -121,7 +121,7 @@ Setup: the dataset authors' case files, the start mesh bent with `scripts/morph_
 
 ![Demo: choose a shape, speed and angle, then see the predicted flow, surface pressure, lift and drag](docs/figures/demo.gif)
 
-This clip was recorded with the 3 models running on the laptop's processor, which takes about 2 minutes per prediction; on the GPU it takes a few seconds.
+This clip was recorded with the 3 models running on the laptop's processor, which takes about 2 minutes per prediction. On the GPU each model takes about 0.5 s (see Results).
 
 New shapes reuse the mesh of a similar dataset airfoil, bent to fit. The mesh must also be turned to the new angle: its points are dense along the wake, and the model reads that density. On 24 test airfoils rebuilt from a neighbour's mesh, leaving the wake at the old angle gave a median pressure drag error of 0.0112; turning it gave 0.0018, against 0.0016 on their own meshes.
 
