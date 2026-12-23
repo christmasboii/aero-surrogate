@@ -105,6 +105,13 @@ def main(argv=None):
     ap.add_argument("--resume", action="store_true", help="continue from last.pt in the run folder, if any")
     args = ap.parse_args(argv)
     cfg = yaml.safe_load(Path(args.config).read_text())
+    # CPU threads for the batch preparation. Many idle-spinning threads slow the laptop down when the
+    # processor is the bottleneck; set AERO_TORCH_THREADS or write a number into runs/TORCH_THREADS.
+    knob = os.environ.get("AERO_TORCH_THREADS") or (Path("runs/TORCH_THREADS").read_text().strip()
+                                                    if Path("runs/TORCH_THREADS").exists() else "")
+    if knob:
+        torch.set_num_threads(int(knob))
+        print("torch threads", int(knob), flush=True)
     seed = args.seed if args.seed is not None else cfg.get("seed", 0)
     set_seed(seed)
 
