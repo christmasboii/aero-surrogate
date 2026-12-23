@@ -1,0 +1,12 @@
+# Model choice for the `full` task, scored on 100 held-out TRAINING airfoils (never the test set).
+# 400 training airfoils; base / speedfree (speed-free inputs) / wide (dim 320) at 80 epochs, long at 160.
+seed: 0
+run_name: valfull_base
+out_dir: runs
+data: {source: airfrans, root: data/Dataset, task: full, n_train: 400, n_val: 100}
+model:
+  name: transolver
+  kwargs: {dim: 256, depth: 8, heads: 8, slices: 32, mlp_ratio: 2, near_wall: {delta: 1.0e-4, dynamic: true}}
+train: {epochs: 80, lr: 1.0e-3, weight_decay: 1.0e-5, n_points: 32000, surface_weight: 1.0,
+        eval_every: 80, grad_accum: 1, amp: true, clip: 1.0, official: true}
+wandb: {enabled: false, project: aero-surrogate}
