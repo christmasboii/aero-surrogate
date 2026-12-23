@@ -58,11 +58,19 @@ def summarise(err, std) -> dict:
 
 
 @torch.no_grad()
-def collect(ckpts, root, task, device, n_points=32000, limit=None) -> dict[str, np.ndarray]:
+def collect(ckpts, root, task, device, n_points=32000, limit=None, speed_edges=None) -> dict[str, np.ndarray]:
+    """With `speed_edges`, score the slowest and fastest TRAINING airfoils (pseudo out-of-distribution)."""
     import airfrans as af
 
     members = [load_model(p, device) for p in ckpts]
-    sims, names = load_airfrans(root, task, train=False)
+    if speed_edges:
+        from .train import speed_edge_split
+
+        sims, names = load_airfrans(root, task, train=True)
+        lo, hi = speed_edge_split(names, speed_edges)
+        sims, names = [sims[i] for i in lo + hi], [names[i] for i in lo + hi]
+    else:
+        sims, names = load_airfrans(root, task, train=False)
     sims, names = sims[:limit], names[:limit]
     scale = members[0][1].y_std.numpy()  # one common scale for field errors
     ds = SimDataset(sims, members[0][1], names=names)
@@ -119,14 +127,16 @@ def main(argv=None):
     ap.add_argument("--root", default="data/Dataset")
     ap.add_argument("--task", default="full")
     ap.add_argument("--limit", type=int, default=None)
+    ap.add_argument("--speed_edges", type=float, default=None,
+                    help="score the slowest and fastest fraction of the training airfoils instead of the test set")
     ap.add_argument("--out", default="runs/uncertainty_full")
     args = ap.parse_args(argv)
     if len(args.ckpts) < 2:
         raise SystemExit("an ensemble needs at least two checkpoints")
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    d = collect(args.ckpts, args.root, args.task, device, limit=args.limit)
+    d = collect(args.ckpts, args.root, args.task, device, limit=args.limit, speed_edges=args.speed_edges)
     np.savez(args.out + ".npz", **d)
-    out = report(d) | {"ckpts": args.ckpts, "task": args.task}
+    out = report(d) | {"ckpts": args.ckpts, "task": args.task, "speed_edges": args.speed_edges}
     Path(args.out + ".json").write_text(json.dumps(out, indent=2))
     print(json.dumps(out, indent=2))
 
