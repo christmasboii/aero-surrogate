@@ -31,7 +31,23 @@ u = json.loads((R / "uncertainty_full.json").read_text())
 print("ensemble", {k: round(u[k]["rel_err_median_ensemble"] * 100, 2) for k in ("cl", "cd", "cdp", "cdv")}, "CD rank", round(u["cd"]["rank_ensemble"], 3))
 print("uncertainty", {k: (round(u[k]["spearman"], 2), round((u[k]["error_kept80"] - 1) * 100), u[k]["coverage90_raw"], round(u[k]["coverage90_calibrated"], 3)) for k in ("cl", "cd", "cdp", "cdv")}, u["pressure_field"])
 print("== reynolds")
-row("MLP", [load("mlp_reynolds_s0")]); row("drag", [load("transolver_nearwall_drag_reynolds_s0")])
+row("MLP", [load("mlp_reynolds_s0")]); row("drag x3", [load(f"transolver_nearwall_drag_reynolds_s{s}") for s in range(3)])
+sf = [n for n in (f"transolver_nearwall_sf_drag_reynolds_s{s}" for s in range(3)) if (R / n / "scores.json").exists()]
+if sf: row(f"speed-free drag x{len(sf)}", [load(n) for n in sf])
+for f in ("uncertainty_reynolds_sf.json",):
+    if (R / f).exists():
+        u = json.loads((R / f).read_text())
+        print("speed-free ensemble", {k: round(u[k]["rel_err_median_ensemble"] * 100, 2) for k in ("cl", "cd", "cdp", "cdv")}, "CD rank", round(u["cd"]["rank_ensemble"], 3))
+print("== pseudo out-of-distribution (middle half of training speeds -> outer quarters)")
+for n in ("pood_base_s0", "pood_base_s1", "pood_base_s2", "pood_speedfree_s0"):
+    if (R / n / "scores.json").exists(): row(n, [load(n)])
+if (R / "distance_conformal.json").exists():
+    c = json.loads((R / "distance_conformal.json").read_text())
+    for k in ("cl", "cd", "cdp", "cdv"):
+        print("coverage", k, {m: round(c[k][m]["coverage"], 3) for m in ("raw_normal", "plain_conformal", "distance_aware")}, "gamma", round(c[k]["gamma"], 2))
+print("== validation (400 training airfoils, 100 held out)")
+for n in ("valfull_base_s0", "valfull_speedfree_s0", "valfull_wide_s0", "valfull_long_s0"):
+    if (R / n / "scores.json").exists(): row(n, [load(n)])
 print("== aoa")
 row("MLP", [load("mlp_aoa_s0")]); row("near-wall", [load("transolver_nearwall_aoa_s0")]); row("drag", [load("transolver_nearwall_drag_aoa_s0")])
 print("== ablations")
